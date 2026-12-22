@@ -23,7 +23,27 @@ b{font-size:18px}
 .row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0;border-top:1px solid #8883}
 .row small{display:block;color:var(--mut)}
 .row button{width:auto;margin:0;padding:4px 9px;background:none;color:var(--mut)}
+fieldset{border:1px solid #8886;border-radius:9px;margin:10px 0}
+legend{font-weight:600}
 svg{width:100%;height:120px}
+header{background:radial-gradient(circle at 80% 0,#1fae7a,#0a4a36 70%);border:3px solid #f2c14e;position:relative;overflow:hidden}
+header::after{content:"♠♥♣♦";position:absolute;right:12px;bottom:6px;font-size:30px;color:#f2c14e}
+#bank{color:#ffe08a;font-size:46px}
+#stats{background:none;padding:0}
+#stats div{border-radius:14px;padding:12px;color:#fff;background:#6d3fd1}
+#stats div:nth-child(2){background:#1667c7}
+#stats div:nth-child(3){background:#c43d6b}
+#stats div:nth-child(4){background:#b35309}
+#stats label{color:#fff}
+#stats b{font-size:21px}
+h2::before{content:"♠ ";color:#1fae7a}
+section:nth-of-type(3) h2::before{content:"♦ ";color:#e8545a}
+fieldset{border:2px solid #1fae7a;background:#1fae7a14}
+fieldset:nth-of-type(3n+2){border-color:#e8545a;background:#e8545a14}
+fieldset:nth-of-type(3n){border-color:#3b8beb;background:#3b8beb14}
+button{background:linear-gradient(135deg,#d6336c,#7b3fe4)}
+#byRoom .row,#list .row{border:0;border-left:5px solid #f2c14e;background:#f2c14e18;border-radius:8px;padding:10px;margin-top:8px}
+.row button{background:none}
 </style>
 </head>
 <body>
@@ -33,20 +53,15 @@ svg{width:100%;height:120px}
 <section><h2>График банкролла</h2><svg id="chart" viewBox="0 0 300 100" preserveAspectRatio="none"></svg></section>
 
 <section>
-<h2>Новая запись</h2>
-<label>Тип<select id="type"><option value="cash">Кэш-сессия</option><option value="mtt">Турнир</option><option value="dep">Депозит / стартовый банкролл</option><option value="wd">Вывод</option></select></label>
-<div class="g">
+<h2>Новая сессия</h2>
 <label>Дата<input id="date" type="date"></label>
-<label>Покер-рум<input id="room" list="rooms" placeholder="PokerStars"><datalist id="rooms"></datalist></label>
-<label class="s">Лимит / название<input id="name" placeholder="NL10"></label>
-<label><span id="inL">Бай-ин, $</span><input id="in" type="number" inputmode="decimal" min="0" step="0.01"></label>
-<label class="s">Кэшаут / приз, $<input id="out" type="number" inputmode="decimal" min="0" step="0.01"></label>
-<label class="s">Часы<input id="hours" type="number" inputmode="decimal" min="0" step="0.1"></label>
-<label>Заметка<input id="note"></label>
-</div>
-<button id="add">Сохранить запись</button>
+<div id="rows"></div>
+<div class="g"><input id="newRoom" placeholder="Другой рум" aria-label="Название рума"><button id="addRoom" style="margin:0">Добавить рум</button></div>
+<button id="add">Сохранить сессию</button>
 <div id="msg" role="status"></div>
 </section>
+
+<section id="repBox" hidden><h2>Отчёт за сессию</h2><div id="rep"></div><button id="copy">Скопировать отчёт</button></section>
 
 <section>
 <h2>Хватает ли на лимит</h2>
@@ -59,7 +74,7 @@ svg{width:100%;height:120px}
 
 <section><h2>По румам</h2><div id="byRoom"></div></section>
 
-<section><h2>История</h2><div id="list"></div></section>
+<section><h2>История сессий</h2><div id="list"></div></section>
 
 <script>
 const tg = window.Telegram?.WebApp;
@@ -99,29 +114,56 @@ function check() {
 
 const roomOf = r => r.room || 'Без рума';
 
+const count = r => isGame(r) ? r.n ?? 1 : 0;
+const extra = [];
+const roomBal = n => Math.round(sum(data.filter(r => roomOf(r) === n), result) * 100) / 100;
+
 function renderRooms() {
   const rooms = [...new Set(data.map(roomOf))];
-  $('rooms').innerHTML = rooms.filter(n => n !== 'Без рума').map(n => `<option value="${esc(n)}">`).join('');
+  const form = [...new Set(['PokerStars', 'GGPoker', ...rooms.filter(n => n !== 'Без рума'), ...extra])];
+  const typed = {};
+  document.querySelectorAll('#rows input').forEach(i => typed[i.dataset.room + i.dataset.f] = i.value);
+  $('rows').innerHTML = form.map(room => {
+    const field = (f, label, ph = '') => `<label>${label}<input type="number" inputmode="decimal" min="0" step="any" data-room="${esc(room)}" data-f="${f}" placeholder="${ph}" value="${esc(typed[room + f] ?? '')}"></label>`;
+    return `<fieldset><legend>${esc(room)}</legend><div class="g">${field('n', 'Турниров')}${field('in', 'Бай-ины, $')}${field('was', 'Было на счёте, $', roomBal(room).toFixed(2))}${field('end', 'Остаток, $')}</div></fieldset>`;
+  }).join('');
   $('byRoom').innerHTML = rooms.map(n => {
     const all = data.filter(r => roomOf(r) === n), games = all.filter(isGame);
     const p = sum(games, result), spent = sum(games, r => r.in);
-    const timed = games.filter(r => r.hours > 0), h = sum(timed, r => r.hours);
-    return `<div class="row"><div>${esc(n)}<small>Сессий: ${games.length}, ROI: ${spent ? (p / spent * 100).toFixed(1) + '%' : '—'}, в час: ${h ? money(sum(timed, result) / h) : '—'}<br>Баланс: ${money(sum(all, result))}</small></div><div class="${p < 0 ? 'l' : 'w'}">${money(p)}</div></div>`;
-  }).join('') || 'Добавьте запись и укажите рум.';
+    return `<div class="row"><div>${esc(n)}<small>Турниров: ${sum(games, count)}, бай-ины: ${money(spent)}, ROI: ${spent ? (p / spent * 100).toFixed(1) + '%' : '—'}<br>Баланс: ${money(sum(all, result))}</small></div><div class="${p < 0 ? 'l' : 'w'}">${money(p)}</div></div>`;
+  }).join('') || 'Сохраните первую сессию.';
+}
+
+const sessions = () => {
+  const m = new Map();
+  data.forEach(r => { const k = r.sid || r.id; m.set(k, [...(m.get(k) || []), r]); });
+  return [...m].reverse();
+};
+const lines = a => {
+  const games = a.filter(isGame);
+  if (!games.length) return a.map(r => `${names[r.type]} ${roomOf(r)}: ${money(r.in)}`);
+  return [...games.map(r => `${roomOf(r)}: турниров ${count(r)}, бай-ины ${money(r.in)}, результат ${money(result(r))}` + (r.end != null ? `, остаток ${money(r.end)}` : '')),
+    `Итого: турниров ${sum(games, count)}, бай-ины ${money(sum(games, r => r.in))}, результат ${money(sum(games, result))}`];
+};
+let report = '';
+function showReport(a) {
+  const l = [`Сессия ${a[0].date}`, ...lines(a)];
+  report = l.join('\n');
+  $('rep').innerHTML = l.map(x => `<p>${esc(x)}</p>`).join('');
+  $('repBox').hidden = false;
 }
 
 function render() {
   data.sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
   const games = data.filter(isGame);
   const profit = sum(games, result), spent = sum(games, r => r.in);
-  const timed = games.filter(r => r.hours > 0), h = sum(timed, r => r.hours);
   $('bank').textContent = money(bank());
-  $('bi').textContent = 'Сессий: ' + games.length;
+  $('bi').textContent = 'Турниров: ' + sum(games, count);
   $('stats').innerHTML = [
     ['Прибыль', money(profit)],
     ['ROI', spent ? (profit / spent * 100).toFixed(1) + '%' : '—'],
-    ['В час', h ? money(sum(timed, result) / h) : '—'],
-    ['В плюсе', games.length ? Math.round(games.filter(r => result(r) > 0).length / games.length * 100) + '%' : '—']
+    ['Бай-ины', money(spent)],
+    ['Турниров', sum(games, count)]
   ].map(([k, v]) => `<div><label>${k}</label><b>${v}</b></div>`).join('');
 
   let t = 0;
@@ -129,33 +171,58 @@ function render() {
   const min = Math.min(...pts), range = Math.max(...pts) - min || 1;
   $('chart').innerHTML = `<polyline fill="none" stroke="var(--win)" stroke-width="2" vector-effect="non-scaling-stroke" points="${pts.map((v, i) => `${i / (pts.length - 1 || 1) * 300},${95 - (v - min) / range * 90}`).join(' ')}"/>`;
 
-  $('list').innerHTML = [...data].reverse().map(r => `<div class="row"><div>${names[r.type]} ${esc(r.name)}<small>${esc(r.date)} ${esc(r.room || '')} ${esc(r.note)}</small></div><div class="${result(r) < 0 ? 'l' : 'w'}">${money(result(r))}</div><button data-id="${r.id}" aria-label="Удалить">✕</button></div>`).join('') || 'Записей пока нет. Начните с депозита: внесите текущий банкролл.';
+  $('list').innerHTML = sessions().map(([k, a]) => `<div class="row"><div>${esc(a[0].date)}<small>${lines(a).map(esc).join('<br>')}</small></div><button data-id="${k}" aria-label="Удалить">✕</button></div>`).join('') || 'Сессий пока нет.';
   renderRooms();
   check();
 }
 
 const save = () => localStorage.setItem('bankroll', JSON.stringify(data));
 
+$('addRoom').onclick = () => {
+  const n = $('newRoom').value.trim().slice(0, 30);
+  if (n) extra.push(n);
+  $('newRoom').value = '';
+  renderRooms();
+};
+
 $('add').onclick = async () => {
-  const type = $('type').value, game = isGame({type});
-  const r = {id: Date.now(), type, date: $('date').value, in: +$('in').value,
-    out: game ? +$('out').value : 0, hours: game ? +$('hours').value : 0,
-    room: [...data.map(x => x.room), $('room').value.trim().slice(0, 30)].find(n => n && n.toLowerCase() === $('room').value.trim().slice(0, 30).toLowerCase()) || '',
-    name: game ? $('name').value.slice(0, 40) : '', note: $('note').value.slice(0, 300)};
-  if (!r.date || $('in').value === '' || (game && $('out').value === '') || r.in < 0 || r.out < 0) {
-    $('msg').textContent = 'Заполните дату и суммы (если ничего не выиграли, впишите 0).'; return;
+  const date = $('date').value, sid = Date.now(), recs = [];
+  const boxes = [...document.querySelectorAll('#rows fieldset')];
+  for (const box of boxes) {
+    const room = box.querySelector('legend').textContent;
+    const v = f => box.querySelector(`[data-f="${f}"]`).value;
+    if (!['n', 'in', 'was', 'end'].some(f => v(f) !== '')) continue;
+    const old = roomBal(room), was = v('was') === '' ? old : +v('was'), end = +v('end');
+    const known = v('was') !== '' || data.some(r => roomOf(r) === room);
+    if (!date || !known || ['n', 'in', 'end'].some(f => v(f) === '' || +v(f) < 0)) {
+      $('msg').textContent = `${room}: заполните турниры, бай-ины и остаток. В первый раз укажите и «Было на счёте».`; return;
+    }
+    const diff = Math.round((was - old) * 100) / 100, group = [];
+    if (diff) group.push({id: sid + recs.length * 2, sid, date, room, type: diff > 0 ? 'dep' : 'wd', in: Math.abs(diff), out: 0});
+    const profit = Math.round((end - was) * 100) / 100;
+    group.push({id: sid + recs.length * 2 + 1, sid, date, room, type: 'mtt', n: +v('n'), in: +v('in'), out: +v('in') + profit, end});
+    recs.push({box, group});
   }
+  if (!recs.length) { $('msg').textContent = 'Заполните хотя бы один рум.'; return; }
   $('add').disabled = true;
   try {
-    if (cloud) await call('setItem', 'r_' + r.id, JSON.stringify(r));
-    data.push(r);
-    if (!cloud) save();
-    ['in', 'out', 'hours', 'note'].forEach(i => $(i).value = '');
-    $('msg').textContent = 'Запись сохранена';
-    render();
-  } catch (e) { $('msg').textContent = 'Не сохранилось. Попробуйте ещё раз.'; }
+    for (const {box, group} of recs) {
+      for (const r of group) {
+        if (cloud) await call('setItem', 'r_' + r.id, JSON.stringify(r));
+        data.push(r);
+        if (!cloud) save();
+      }
+      box.querySelectorAll('input').forEach(i => i.value = '');
+    }
+    $('msg').textContent = 'Сессия сохранена';
+    showReport(data.filter(r => r.sid === sid));
+  } catch (e) { $('msg').textContent = 'Сохранилось не всё. Нажмите «Сохранить» ещё раз.'; }
+  render();
   $('add').disabled = false;
 };
+
+$('copy').onclick = () => navigator.clipboard.writeText(report)
+  .then(() => $('copy').textContent = 'Отчёт скопирован', () => $('copy').textContent = 'Не удалось скопировать');
 
 $('list').onclick = e => {
   const id = +e.target.dataset.id;
@@ -163,20 +230,18 @@ $('list').onclick = e => {
   const del = async yes => {
     if (!yes) return;
     try {
-      if (cloud) await call('removeItem', 'r_' + id);
-      data = data.filter(r => r.id !== id);
-      if (!cloud) save();
+      for (const r of data.filter(r => (r.sid || r.id) === id)) {
+        if (cloud) await call('removeItem', 'r_' + r.id);
+        data = data.filter(x => x !== r);
+        if (!cloud) save();
+      }
+      $('repBox').hidden = true;
       render();
     } catch (err) { $('msg').textContent = 'Не удалось удалить.'; }
   };
   cloud ? tg.showConfirm('Удалить запись?', del) : del(confirm('Удалить запись?'));
 };
 
-$('type').onchange = () => {
-  const game = isGame({type: $('type').value});
-  document.querySelectorAll('.s').forEach(el => el.hidden = !game);
-  $('inL').textContent = game ? 'Бай-ин, $' : 'Сумма, $';
-};
 $('lim').oninput = $('need').oninput = check;
 $('date').value = new Date().toLocaleDateString('sv');
 load();
