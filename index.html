@@ -58,6 +58,40 @@ nav svg{display:block;width:22px;height:22px;margin:0 auto 2px}
 #cal span{padding:8px 0;border-radius:8px}
 #cal .up{background:#15803d}#cal .down{background:#b91c1c}#cal .zero{background:#555}
 #card{width:100%;border-radius:16px;margin-top:10px}
+:root{--bg:#12063a;--card:#24105f;--blue:#8b2cff;--gold:#00f5d4;--win:#22ff88;--loss:#ff3d71;--mut:#d3c6ff;--line:#8b5cf6}
+body{background:linear-gradient(180deg,#1b0752,#0a0326) fixed #12063a}
+header{background:radial-gradient(circle at 15% 10%,#00f5d4,transparent 45%),radial-gradient(circle at 85% 90%,#ff1fb4,transparent 55%),#5b14d6;border-color:#00f5d4}
+#goalBox{border-color:#00f5d4}
+input,.row,.bar{background:#140740}
+button,.seg button[aria-pressed=true]{background:linear-gradient(135deg,#ff1fb4,#8b2cff)}
+.seg button{background:var(--card)}
+.row button,nav button{background:none}
+nav{background:#1b0a4d}
+nav button[aria-current=true]{background:linear-gradient(135deg,#ff1fb4,#0090ff)}
+#stats div{border:0;background:linear-gradient(135deg,#7b1fff,#4a12c9)}
+#stats div:nth-child(2){background:linear-gradient(135deg,#0090ff,#0051d6)}
+#stats div:nth-child(3){background:linear-gradient(135deg,#ff1f8f,#c0006a)}
+#stats div:nth-child(4){background:linear-gradient(135deg,#00b894,#007a63)}
+#stats div:nth-child(5){background:linear-gradient(135deg,#ff8a00,#d35400)}
+#stats label{color:#fff}
+#stats .w,#stats b{color:#fff}
+h2{font-size:13px}
+#cal .up{background:#00b85c}#cal .down{background:#e6004c}
+:root{--bg:#120e26;--card:#1d1740;--blue:#7c5cd6;--gold:#4fd1c5;--win:#5ee09a;--loss:#f7808f;--mut:#aca4d0;--line:#ffffff1f}
+body{background:linear-gradient(180deg,#1a1440,#100c22) fixed #120e26}
+header{background:radial-gradient(circle at 15% 10%,#2a9d93aa,transparent 50%),radial-gradient(circle at 85% 90%,#a8509faa,transparent 55%),#35267a;border-color:#4fd1c555}
+#goalBox{border-color:#4fd1c555}
+input,.row,.bar{background:#161134}
+button,.seg button[aria-pressed=true],nav button[aria-current=true]{background:linear-gradient(135deg,#8a63d2,#5b5bc0)}
+.seg button{background:var(--card)}
+.row button,nav button{background:none}
+nav{background:#17123a}
+#stats div{background:#3b2d7a}
+#stats div:nth-child(2){background:#27527f}
+#stats div:nth-child(3){background:#6e3566}
+#stats div:nth-child(4){background:#1f5f5b}
+#stats div:nth-child(5){background:#7a5233}
+#cal .up{background:#2e7d55}#cal .down{background:#a8434f}
 </style>
 </head>
 <body>
