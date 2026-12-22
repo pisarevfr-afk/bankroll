@@ -6,47 +6,38 @@
 <title>Банкролл</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
-:root{--bg:#eef3f0;--card:#fff;--ink:#10251d;--mut:#5d7168;--felt:#0f5c43;--win:#137a46;--loss:#b3342f;color-scheme:light}
-@media(prefers-color-scheme:dark){:root{--bg:#0d1a15;--card:#162720;--ink:#e6f0eb;--mut:#93a89e;--win:#55d392;--loss:#ff7b73;color-scheme:dark}}
+:root{--bg:#0b0e1a;--card:#151a2c;--ink:#eef1ff;--mut:#8b93b0;--win:#4ade80;--loss:#fb7185;--blue:#3b7bff;--gold:#f5c451;color-scheme:dark}
 *{box-sizing:border-box}
-body{margin:0;padding:12px 12px calc(24px + env(safe-area-inset-bottom));background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}
-header{background:var(--felt);color:#fff;border-radius:20px;padding:20px}
-#bank{font:700 40px Georgia,serif}
-section{background:var(--card);border-radius:14px;padding:14px;margin-top:12px}
-h2{font-size:16px;margin:0 0 10px}
+[hidden],.off{display:none!important}
+body{margin:0;padding:12px 12px calc(90px + env(safe-area-inset-bottom));background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}
+#hello{color:var(--mut);margin:2px 4px 12px}
+header{border-radius:22px;padding:28px 20px;text-align:center;border:1px solid #f5c45166;background:radial-gradient(circle at 50% 0,#2f6bff,#101a45 70%);color:#cdd8ff}
+#bank{font-size:44px;font-weight:800;color:#fff;text-shadow:0 0 22px #7aa8ff}
+section{background:var(--card);border:1px solid #ffffff14;border-radius:18px;padding:14px;margin-top:12px;animation:in .25s}
+@keyframes in{from{opacity:0;transform:translateX(14px)}}
+@media(prefers-reduced-motion:reduce){section{animation:none}}
+h2{font-size:13px;color:var(--gold);margin:0 0 10px}
 .g{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 label{display:block;font-size:13px;color:var(--mut)}
-input,select,button{width:100%;min-width:0;font:inherit;padding:10px;border-radius:9px;border:1px solid #8886;background:var(--card);color:var(--ink)}
-button{background:var(--felt);color:#fff;border:0;font-weight:600;margin-top:10px}
-b{font-size:18px}
+input,button{width:100%;min-width:0;font:inherit;padding:11px;border-radius:12px;border:1px solid #ffffff1f;background:#0e1223;color:var(--ink)}
+button{background:var(--blue);border:0;font-weight:600;margin-top:10px;box-shadow:0 4px 16px #3b7bff55}
+button:active{transform:scale(.97)}
+fieldset{border:1px solid #ffffff1f;border-radius:14px;margin:10px 0}
+legend{font-weight:700;color:var(--gold)}
+b{font-size:20px}
 .w{color:var(--win)}.l{color:var(--loss)}
-.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0;border-top:1px solid #8883}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:11px;margin-top:8px;background:#0e1223;border-radius:14px}
 .row small{display:block;color:var(--mut)}
-.row button{width:auto;margin:0;padding:4px 9px;background:none;color:var(--mut)}
-fieldset{border:1px solid #8886;border-radius:9px;margin:10px 0}
-legend{font-weight:600}
+.row button{width:auto;margin:0;padding:4px 9px;background:none;box-shadow:none;color:var(--mut)}
 svg{width:100%;height:120px}
-header{background:radial-gradient(circle at 80% 0,#1fae7a,#0a4a36 70%);border:3px solid #f2c14e;position:relative;overflow:hidden}
-header::after{content:"♠♥♣♦";position:absolute;right:12px;bottom:6px;font-size:30px;color:#f2c14e}
-#bank{color:#ffe08a;font-size:46px}
-#stats{background:none;padding:0}
-#stats div{border-radius:14px;padding:12px;color:#fff;background:#6d3fd1}
-#stats div:nth-child(2){background:#1667c7}
-#stats div:nth-child(3){background:#c43d6b}
-#stats div:nth-child(4){background:#b35309}
-#stats label{color:#fff}
-#stats b{font-size:21px}
-h2::before{content:"♠ ";color:#1fae7a}
-section:nth-of-type(3) h2::before{content:"♦ ";color:#e8545a}
-fieldset{border:2px solid #1fae7a;background:#1fae7a14}
-fieldset:nth-of-type(3n+2){border-color:#e8545a;background:#e8545a14}
-fieldset:nth-of-type(3n){border-color:#3b8beb;background:#3b8beb14}
-button{background:linear-gradient(135deg,#d6336c,#7b3fe4)}
-#byRoom .row,#list .row{border:0;border-left:5px solid #f2c14e;background:#f2c14e18;border-radius:8px;padding:10px;margin-top:8px}
-.row button{background:none}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:6px;padding:8px 8px calc(8px + env(safe-area-inset-bottom));background:#101426;border-top:1px solid #ffffff14}
+nav button{margin:0;padding:6px 2px;background:none;box-shadow:none;color:var(--mut);font-size:12px}
+nav button span{display:block;font-size:20px}
+nav button[aria-current=true]{background:var(--blue);color:#fff}
 </style>
 </head>
 <body>
+<div id="hello">Добро пожаловать</div>
 <header>Банкролл<div id="bank">$0</div><div id="bi"></div></header>
 
 <section class="g" id="stats"></section>
@@ -244,6 +235,23 @@ $('list').onclick = e => {
 
 $('lim').oninput = $('need').oninput = check;
 $('date').value = new Date().toLocaleDateString('sv');
+const user = tg?.initDataUnsafe?.user?.first_name;
+if (user) $('hello').textContent = 'Добро пожаловать, ' + user;
+const nav = document.createElement('nav');
+nav.innerHTML = [['home','⌂','Главная'],['add','＋','Сессия'],['rooms','♠','Румы'],['hist','≡','История']].map(([k, i, t]) => `<button data-tab="${k}"><span>${i}</span>${t}</button>`).join('');
+document.body.append(nav);
+function show(tab) {
+  const groups = {home: ['#hello', 'header', '#stats', '#chart'], add: ['#rows', '#rep'], rooms: ['#byRoom', '#lim'], hist: ['#list']};
+  for (const [k, list] of Object.entries(groups)) list.forEach(q => {
+    const el = document.querySelector(q);
+    (el.closest('section') || el).classList.toggle('off', k !== tab);
+  });
+  nav.querySelectorAll('button').forEach(b => b.setAttribute('aria-current', b.dataset.tab === tab));
+  scrollTo(0, 0);
+  tg?.HapticFeedback?.selectionChanged();
+}
+nav.onclick = e => { const b = e.target.closest('button'); if (b) show(b.dataset.tab); };
+show('home');
 load();
 </script>
 </body>
