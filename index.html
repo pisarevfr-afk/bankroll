@@ -6,52 +6,64 @@
 <title>Банкролл</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
-:root{--bg:#0b0e1a;--card:#151a2c;--ink:#eef1ff;--mut:#8b93b0;--win:#4ade80;--loss:#fb7185;--blue:#3b7bff;--gold:#f5c451;color-scheme:dark}
+:root{--bg:#0f0b1f;--card:#1a1433;--ink:#f3f0ff;--mut:#9d94c4;--win:#4ade80;--loss:#fb7185;--blue:#8b5cf6;--gold:#2dd4bf;--line:#ffffff17;color-scheme:dark}
 *{box-sizing:border-box}
 [hidden],.off{display:none!important}
-body{margin:0;padding:12px 12px calc(90px + env(safe-area-inset-bottom));background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}
-#hello{color:var(--mut);margin:2px 4px 12px}
-header{border-radius:22px;padding:28px 20px;text-align:center;border:1px solid #f5c45166;background:radial-gradient(circle at 50% 0,#2f6bff,#101a45 70%);color:#cdd8ff}
-#bank{font-size:44px;font-weight:800;color:#fff;text-shadow:0 0 22px #7aa8ff}
-section{background:var(--card);border:1px solid #ffffff14;border-radius:18px;padding:14px;margin-top:12px;animation:in .25s}
-@keyframes in{from{opacity:0;transform:translateX(14px)}}
-@media(prefers-reduced-motion:reduce){section{animation:none}}
-h2{font-size:13px;color:var(--gold);margin:0 0 10px}
+body{margin:0;padding:12px 12px calc(92px + env(safe-area-inset-bottom));background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}
+.top{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+#ava{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:linear-gradient(135deg,var(--blue),var(--gold));font-weight:800;font-size:20px}
+#hello{flex:1;font-weight:700;font-size:17px}
+#hello small{display:block;color:var(--mut);font-weight:400;font-size:13px}
+#clock{padding:8px 14px;border-radius:30px;border:1px solid #2dd4bf66;background:var(--card);font-weight:700;font-variant-numeric:tabular-nums}
+header{border-radius:20px 20px 0 0;padding:36px 16px;text-align:center;position:relative;overflow:hidden;border:1px solid #2dd4bf55;border-bottom:0;background:radial-gradient(circle at 15% 10%,#2dd4bf99,transparent 45%),radial-gradient(circle at 85% 90%,#d946ef99,transparent 50%),#2a1a66}
+header::before,header::after{content:"♠ ♦";position:absolute;font-size:64px;color:#ffffff1c}
+header::before{left:8px;top:4px;transform:rotate(-14deg)}
+header::after{content:"♣ ♥";right:8px;bottom:0;transform:rotate(12deg)}
+#bank{font-size:48px;font-weight:900;text-shadow:0 0 24px #2dd4bf}
+section{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px;margin-top:12px}
+#goalBox{margin-top:0;border-radius:0 0 20px 20px;border-color:#2dd4bf55}
+h2{font-size:12px;letter-spacing:.08em;color:var(--gold);margin:0 0 10px}
 .g{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 label{display:block;font-size:13px;color:var(--mut)}
-input,button{width:100%;min-width:0;font:inherit;padding:11px;border-radius:12px;border:1px solid #ffffff1f;background:#0e1223;color:var(--ink)}
-button{background:var(--blue);border:0;font-weight:600;margin-top:10px;box-shadow:0 4px 16px #3b7bff55}
+input,button{width:100%;min-width:0;font:inherit;padding:11px;border-radius:12px;border:1px solid var(--line);background:#120e26;color:var(--ink)}
+button{margin-top:10px;border:0;font-weight:700;background:linear-gradient(135deg,#8b5cf6,#6d28d9)}
 button:active{transform:scale(.97)}
-fieldset{border:1px solid #ffffff1f;border-radius:14px;margin:10px 0}
-legend{font-weight:700;color:var(--gold)}
-b{font-size:20px}
-.w{color:var(--win)}.l{color:var(--loss)}
-.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:11px;margin-top:8px;background:#0e1223;border-radius:14px}
-.row small{display:block;color:var(--mut)}
-.row button{width:auto;margin:0;padding:4px 9px;background:none;box-shadow:none;color:var(--mut)}
-svg{width:100%;height:120px}
-nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:6px;padding:8px 8px calc(8px + env(safe-area-inset-bottom));background:#101426;border-top:1px solid #ffffff14}
-nav button{margin:0;padding:6px 2px;background:none;box-shadow:none;color:var(--mut);font-size:12px}
-nav button span{display:block;font-size:20px}
-nav button[aria-current=true]{background:var(--blue);color:#fff}
-.ic{display:inline-grid;place-items:center;width:36px;height:36px;border-radius:10px;object-fit:cover;vertical-align:middle;color:#fff;font-size:13px;font-weight:700}
-.bar{height:12px;border-radius:9px;background:#0e1223;overflow:hidden;margin-bottom:10px}
+.bar{height:10px;border-radius:9px;background:#120e26;overflow:hidden;margin-bottom:10px}
 .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--blue),var(--gold));transition:width .5s}
+#stats{background:none;border:0;padding:0}
+#stats div{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px}
+b{font-size:21px}
+.w{color:var(--win)}.l{color:var(--loss)}
 .seg{display:flex;gap:6px;margin-top:12px}
-.seg button{margin:0;background:var(--card);box-shadow:none;color:var(--mut)}
-.seg button[aria-pressed=true]{background:var(--blue);color:#fff}
+.seg button{margin:0;background:var(--card)}
+.seg button[aria-pressed=true]{background:var(--blue)}
+#timer{font-size:34px;font-weight:800;text-align:center;font-variant-numeric:tabular-nums}
+fieldset{border:1px solid #8b5cf666;border-radius:16px;margin:12px 0;padding:10px}
+legend{font-weight:700}
 .quick{align-self:end;margin:0}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px;margin-top:8px;background:#120e26;border:1px solid var(--line);border-radius:16px}
+.row small{display:block;color:var(--mut)}
+.row button{width:auto;margin:0;padding:4px 9px;background:none;color:var(--mut)}
+.ic{display:inline-grid;place-items:center;width:36px;height:36px;border-radius:10px;object-fit:cover;vertical-align:middle;color:#fff;font-size:13px;font-weight:700}
+svg{width:100%;height:120px}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:6px;padding:8px 8px calc(8px + env(safe-area-inset-bottom));background:#130f28;border-top:1px solid var(--line)}
+nav button{margin:0;padding:7px 2px;background:none;color:var(--mut);font-size:12px}
+nav button[aria-current=true]{background:linear-gradient(135deg,#8b5cf6,#0d9488);color:#fff}
 nav svg{display:block;width:22px;height:22px;margin:0 auto 2px}
+#clock,#timer{color:#4ade80}
+#clock{border-color:#4ade8066}
 </style>
 </head>
 <body>
-<div id="hello">Добро пожаловать</div>
+<div class="top"><div id="ava">♠</div><div id="hello"><small>Добро пожаловать</small><span id="who">Игрок</span></div><div id="clock"></div></div>
 <header>Банкролл<div id="bank">$0</div><div id="bi"></div></header>
 <section id="goalBox"><h2>Цель</h2><p id="goalText"></p><div class="bar"><i id="goalBar"></i></div><label>Хочу дойти до, $<input id="goal" type="number" inputmode="decimal" min="0"></label></section>
 <div id="period" class="seg"><button data-d="7">Неделя</button><button data-d="30">Месяц</button><button data-d="0" aria-pressed="true">Всё время</button></div>
 
 <section class="g" id="stats"></section>
 <section><h2>График банкролла</h2><svg id="chart" viewBox="0 0 300 100" preserveAspectRatio="none"></svg></section>
+
+<section id="timerBox"><h2>Время в игре</h2><div id="timer">00:00:00</div><button id="timerBtn">Начать игру</button></section>
 
 <section>
 <h2>Новая сессия</h2>
@@ -306,13 +318,29 @@ $('list').onclick = e => {
 $('lim').oninput = $('need').oninput = check;
 $('date').value = new Date().toLocaleDateString('sv');
 const user = tg?.initDataUnsafe?.user?.first_name;
-if (user) $('hello').textContent = 'Добро пожаловать, ' + user;
+if (user) { $('who').textContent = user; $('ava').textContent = user[0].toUpperCase(); }
+
+let started = 0;
+try { started = +localStorage.getItem('timer') || 0; } catch (e) {}
+function tick() {
+  const now = new Date();
+  $('clock').textContent = now.toLocaleTimeString('ru', {hour: '2-digit', minute: '2-digit', second: '2-digit'});
+  const t = started ? Math.floor((Date.now() - started) / 1000) : 0;
+  $('timer').textContent = [t / 3600, t / 60 % 60, t % 60].map(n => String(Math.floor(n)).padStart(2, '0')).join(':');
+  $('timerBtn').textContent = started ? 'Остановить таймер' : 'Начать игру';
+}
+$('timerBtn').onclick = () => {
+  started = started ? 0 : Date.now();
+  try { localStorage.setItem('timer', started); } catch (e) {}
+  tick();
+};
+tick(); setInterval(tick, 1000);
 const nav = document.createElement('nav');
 const svgIcon = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 nav.innerHTML = [['home','M3 11l9-8 9 8M5 10v10h14V10','Главная'],['add','M12 5v14M5 12h14','Сессия'],['rooms','M4 5h16v14H4zM4 10h16','Румы'],['hist','M12 7v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18','История']].map(([k, d, t]) => [k, svgIcon(d), t]).map(([k, i, t]) => `<button data-tab="${k}"><span>${i}</span>${t}</button>`).join('');
 document.body.append(nav);
 function show(tab) {
-  const groups = {home: ['#hello', 'header', '#goal', '#period', '#stats', '#chart'], add: ['#rows', '#rep'], rooms: ['#byRoom', '#lim'], hist: ['#list']};
+  const groups = {home: ['.top', 'header', '#goal', '#period', '#stats', '#chart'], add: ['#timer', '#rows', '#rep'], rooms: ['#byRoom', '#lim'], hist: ['#list']};
   for (const [k, list] of Object.entries(groups)) list.forEach(q => {
     const el = document.querySelector(q);
     (el.closest('section') || el).classList.toggle('off', k !== tab);
