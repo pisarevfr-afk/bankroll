@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Банкролл</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:#eef3f0;--card:#fff;--ink:#10251d;--mut:#5d7168;--felt:#0f5c43;--win:#137a46;--loss:#b3342f;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1a15;--card:#162720;--ink:#e6f0eb;--mut:#93a89e;--win:#55d392;--loss:#ff7b73;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;padding:12px 12px calc(24px + env(safe-area-inset-bottom));background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}
+header{background:var(--felt);color:#fff;border-radius:20px;padding:20px}
+#bank{font:700 40px Georgia,serif}
+section{background:var(--card);border-radius:14px;padding:14px;margin-top:12px}
+h2{font-size:16px;margin:0 0 10px}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+label{display:block;font-size:13px;color:var(--mut)}
+input,select,button{width:100%;min-width:0;font:inherit;padding:10px;border-radius:9px;border:1px solid #8886;background:var(--card);color:var(--ink)}
+button{background:var(--felt);color:#fff;border:0;font-weight:600;margin-top:10px}
+b{font-size:18px}
+.w{color:var(--win)}.l{color:var(--loss)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0;border-top:1px solid #8883}
+.row small{display:block;color:var(--mut)}
+.row button{width:auto;margin:0;padding:4px 9px;background:none;color:var(--mut)}
+svg{width:100%;height:120px}
+</style>
+</head>
+<body>
+<header>Банкролл<div id="bank">$0</div><div id="bi"></div></header>
+
+<section class="g" id="stats"></section>
+<section><h2>График банкролла</h2><svg id="chart" viewBox="0 0 300 100" preserveAspectRatio="none"></svg></section>
+
+<section>
+<h2>Новая запись</h2>
+<label>Тип<select id="type"><option value="cash">Кэш-сессия</option><option value="mtt">Турнир</option><option value="dep">Депозит / стартовый банкролл</option><option value="wd">Вывод</option></select></label>
+<div class="g">
+<label>Дата<input id="date" type="date"></label>
+<label class="s">Лимит / название<input id="name" placeholder="NL10"></label>
+<label><span id="inL">Бай-ин, $</span><input id="in" type="number" inputmode="decimal" min="0" step="0.01"></label>
+<label class="s">Кэшаут / приз, $<input id="out" type="number" inputmode="decimal" min="0" step="0.01"></label>
+<label class="s">Часы<input id="hours" type="number" inputmode="decimal" min="0" step="0.1"></label>
+<label>Заметка<input id="note"></label>
+</div>
+<button id="add">Сохранить запись</button>
+<div id="msg" role="status"></div>
+</section>
+
+<section>
+<h2>Хватает ли на лимит</h2>
+<div class="g">
+<label>Бай-ин лимита, $<input id="lim" type="number" inputmode="decimal" value="10"></label>
+<label>Нужно бай-инов<input id="need" type="number" inputmode="numeric" value="30"></label>
+</div>
+<p id="verdict"></p>
+</section>
+
+<section><h2>История</h2><div id="list"></div></section>
+
+<script>
+const tg = window.Telegram?.WebApp;
+tg?.ready(); tg?.expand();
+const cloud = tg?.initData && tg.isVersionAtLeast('6.9') ? tg.CloudStorage : null;
+const $ = id => document.getElementById(id);
+const call = (fn, ...a) => new Promise((ok, no) => cloud[fn](...a, (e, r) => e ? no(e) : ok(r)));
+let data = [];
+
+async function load() {
+  try {
+    if (cloud) {
+      const keys = (await call('getKeys')).filter(k => k.startsWith('r_'));
+      for (let i = 0; i < keys.length; i += 100) {
+        const part = await call('getItems', keys.slice(i, i + 100));
+        data.push(...Object.values(part).map(v => JSON.parse(v)));
+      }
+    } else data = JSON.parse(localStorage.getItem('bankroll') || '[]');
+  } catch (e) { $('msg').textContent = 'Не удалось загрузить записи. Закройте и откройте приложение.'; return; }
+  render();
+}
+
+const isGame = r => r.type === 'cash' || r.type === 'mtt';
+const result = r => isGame(r) ? r.out - r.in : r.type === 'dep' ? r.in : -r.in;
+const money = n => (n < 0 ? '−$' : '$') + Math.abs(n).toFixed(2);
+const sum = (a, f) => a.reduce((s, r) => s + f(r), 0);
+const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+const names = {cash:'Кэш', mtt:'Турнир', dep:'Депозит', wd:'Вывод'};
+const bank = () => sum(data, result);
+
+function check() {
+  const n = +$('lim').value > 0 ? bank() / $('lim').value : 0;
+  const ok = n >= +$('need').value;
+  $('verdict').className = ok ? 'w' : 'l';
+  $('verdict').textContent = `У вас ${n.toFixed(1)} бай-инов. ` + (ok ? 'Лимит по вашему правилу подходит.' : 'Маловато, лучше играть ниже.');
+}
+
+function render() {
+  data.sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+  const games = data.filter(isGame);
+  const profit = sum(games, result), spent = sum(games, r => r.in);
+  const timed = games.filter(r => r.hours > 0), h = sum(timed, r => r.hours);
+  $('bank').textContent = money(bank());
+  $('bi').textContent = 'Сессий: ' + games.length;
+  $('stats').innerHTML = [
+    ['Прибыль', money(profit)],
+    ['ROI', spent ? (profit / spent * 100).toFixed(1) + '%' : '—'],
+    ['В час', h ? money(sum(timed, result) / h) : '—'],
+    ['В плюсе', games.length ? Math.round(games.filter(r => result(r) > 0).length / games.length * 100) + '%' : '—']
+  ].map(([k, v]) => `<div><label>${k}</label><b>${v}</b></div>`).join('');
+
+  let t = 0;
+  const pts = [0, ...data.map(r => t += result(r))];
+  const min = Math.min(...pts), range = Math.max(...pts) - min || 1;
+  $('chart').innerHTML = `<polyline fill="none" stroke="var(--win)" stroke-width="2" vector-effect="non-scaling-stroke" points="${pts.map((v, i) => `${i / (pts.length - 1 || 1) * 300},${95 - (v - min) / range * 90}`).join(' ')}"/>`;
+
+  $('list').innerHTML = [...data].reverse().map(r => `<div class="row"><div>${names[r.type]} ${esc(r.name)}<small>${esc(r.date)} ${esc(r.note)}</small></div><div class="${result(r) < 0 ? 'l' : 'w'}">${money(result(r))}</div><button data-id="${r.id}" aria-label="Удалить">✕</button></div>`).join('') || 'Записей пока нет. Начните с депозита: внесите текущий банкролл.';
+  check();
+}
+
+const save = () => localStorage.setItem('bankroll', JSON.stringify(data));
+
+$('add').onclick = async () => {
+  const type = $('type').value, game = isGame({type});
+  const r = {id: Date.now(), type, date: $('date').value, in: +$('in').value,
+    out: game ? +$('out').value : 0, hours: game ? +$('hours').value : 0,
+    name: game ? $('name').value.slice(0, 40) : '', note: $('note').value.slice(0, 300)};
+  if (!r.date || $('in').value === '' || (game && $('out').value === '') || r.in < 0 || r.out < 0) {
+    $('msg').textContent = 'Заполните дату и суммы (если ничего не выиграли, впишите 0).'; return;
+  }
+  $('add').disabled = true;
+  try {
+    if (cloud) await call('setItem', 'r_' + r.id, JSON.stringify(r));
+    data.push(r);
+    if (!cloud) save();
+    ['in', 'out', 'hours', 'note'].forEach(i => $(i).value = '');
+    $('msg').textContent = 'Запись сохранена';
+    render();
+  } catch (e) { $('msg').textContent = 'Не сохранилось. Попробуйте ещё раз.'; }
+  $('add').disabled = false;
+};
+
+$('list').onclick = e => {
+  const id = +e.target.dataset.id;
+  if (!id) return;
+  const del = async yes => {
+    if (!yes) return;
+    try {
+      if (cloud) await call('removeItem', 'r_' + id);
+      data = data.filter(r => r.id !== id);
+      if (!cloud) save();
+      render();
+    } catch (err) { $('msg').textContent = 'Не удалось удалить.'; }
+  };
+  cloud ? tg.showConfirm('Удалить запись?', del) : del(confirm('Удалить запись?'));
+};
+
+$('type').onchange = () => {
+  const game = isGame({type: $('type').value});
+  document.querySelectorAll('.s').forEach(el => el.hidden = !game);
+  $('inL').textContent = game ? 'Бай-ин, $' : 'Сумма, $';
+};
+$('lim').oninput = $('need').oninput = check;
+$('date').value = new Date().toLocaleDateString('sv');
+load();
+</script>
+</body>
+</html>
