@@ -92,6 +92,10 @@ nav{background:#17123a}
 #stats div:nth-child(4){background:#1f5f5b}
 #stats div:nth-child(5){background:#7a5233}
 #cal .up{background:#2e7d55}#cal .down{background:#a8434f}
+em{font-style:normal;font-weight:700}
+em.w,#stats b em.w{color:#5ee09a}
+em.l,#stats b em.l{color:#ff6b7d}
+#stats div:first-child,#stats div:nth-child(2){background:#1d1740}
 </style>
 </head>
 <body>
@@ -188,7 +192,7 @@ function analyze() {
     t += p; peak = Math.max(peak, t); down = Math.max(down, peak - t);
   });
   const known = games.filter(r => r.itm != null), played = sum(known, count);
-  const line = (k, v) => `<div class="row"><div>${k}</div><div>${v}</div></div>`;
+  const line = (k, v) => `<div class="row"><div>${k}</div><div>${/сессия/.test(k) ? signed(v) : k.startsWith('ABI') ? paint('результат ' + v).replace('результат ', '') : k.includes('просадка') && parseFloat(v.slice(1)) ? `<em class="l">${v}</em>` : v}</div></div>`;
   const ranges = [['ABI до $2', 0, 2], ['ABI $2–5', 2, 5], ['ABI $5–11', 5, 11], ['ABI $11–33', 11, 33], ['ABI от $33', 33, Infinity]];
   $('facts').innerHTML = results.length ? [
     line('Лучшая сессия', money(Math.max(...results))),
@@ -283,8 +287,15 @@ function live(box) {
   const v = f => box.querySelector(`[data-f="${f}"]`).value;
   const was = v('was') === '' ? roomBal(box.dataset.name) : +v('was');
   const p = +v('end') - was;
-  box.querySelector('.live').textContent = +v('in') > 0 ? `ABI ${abi(+v('in'), +v('n'))}` + (v('end') === '' ? '' : `, результат ${money(p)}, ROI ${(p / v('in') * 100).toFixed(1)}%`) : '';
+  box.querySelector('.live').innerHTML = paint(+v('in') > 0 ? `ABI ${abi(+v('in'), +v('n'))}` + (v('end') === '' ? '' : `, результат ${money(p)}, ROI ${(p / v('in') * 100).toFixed(1)}%`) : '');
+
 }
+
+const signed = t => {
+  const n = parseFloat(t.replace('−', '-').replace('$', ''));
+  return n ? `<em class="${n > 0 ? 'w' : 'l'}">${t}</em>` : t;
+};
+const paint = html => html.replace(/(результат|ROI):? ([−-]?\$?\d+(\.\d+)?%?)/g, m => { const i = m.lastIndexOf(' '); return m.slice(0, i + 1) + signed(m.slice(i + 1)); });
 
 function renderGoal() {
   const goal = +$('goal').value, now = sum(data, result);
@@ -311,7 +322,7 @@ function renderRooms() {
   $('byRoom').innerHTML = rooms.map(n => {
     const all = data.filter(r => roomOf(r) === n), games = all.filter(isGame);
     const p = sum(games, result), spent = sum(games, r => r.in);
-    return `<div class="row"><label title="Сменить значок">${badge(n)}<input type="file" accept="image/*" data-icon="${esc(n)}" hidden></label><div style="flex:1">${esc(n)}<small>Турниров: ${sum(games, count)}, ABI: ${abi(spent, sum(games, count))}, бай-ины: ${money(spent)}, ROI: ${spent ? (p / spent * 100).toFixed(1) + '%' : '—'}<br>Баланс: ${money(sum(all, result))}</small></div><div class="${p < 0 ? 'l' : 'w'}">${money(p)}</div></div>`;
+    return `<div class="row"><label title="Сменить значок">${badge(n)}<input type="file" accept="image/*" data-icon="${esc(n)}" hidden></label><div style="flex:1">${esc(n)}<small>Турниров: ${sum(games, count)}, ABI: ${abi(spent, sum(games, count))}, бай-ины: ${money(spent)}, ROI: ${spent ? signed((p / spent * 100).toFixed(1) + '%') : '—'}<br>Баланс: ${money(sum(all, result))}</small></div><div class="${p < 0 ? 'l' : 'w'}">${money(p)}</div></div>`;
   }).join('') || 'Сохраните первую сессию.';
 }
 
@@ -330,7 +341,7 @@ let report = '';
 function showReport(a) {
   const l = [`Сессия ${a[0].date}`, ...lines(a)];
   report = l.join('\n');
-  $('rep').innerHTML = l.map(x => `<p>${esc(x)}</p>`).join('');
+  $('rep').innerHTML = l.map(x => `<p>${paint(esc(x))}</p>`).join('');
   $('repBox').hidden = false;
 }
 
@@ -348,7 +359,7 @@ function render() {
     ['ABI', abi(spent, sum(recent, count))],
     ['Бай-ины', money(spent)],
     ['Турниров', sum(recent, count)]
-  ].map(([k, v]) => `<div><label>${k}</label><b>${v}</b></div>`).join('');
+  ].map(([k, v]) => `<div><label>${k}</label><b>${k === 'Прибыль' || k === 'ROI' ? signed(v) : v}</b></div>`).join('');
 
   let t = 0;
   const pts = [0, ...data.map(r => t += result(r))];
@@ -356,7 +367,7 @@ function render() {
   const line = pts.map((v, i) => `${i / (pts.length - 1 || 1) * 300},${95 - (v - min) / range * 90}`).join(' ');
   $('chart').innerHTML = `<polygon fill="var(--blue)" opacity=".25" points="0,100 ${line} ${pts.length > 1 ? 300 : 0},100"/><polyline fill="none" stroke="var(--win)" stroke-width="2" vector-effect="non-scaling-stroke" points="${pts.map((v, i) => `${i / (pts.length - 1 || 1) * 300},${95 - (v - min) / range * 90}`).join(' ')}"/>`;
 
-  $('list').innerHTML = sessions().map(([k, a]) => `<div class="row"><div>${esc(a[0].date)}<small>${lines(a).map(esc).join('<br>')}</small></div><button data-id="${k}" aria-label="Удалить">✕</button></div>`).join('') || 'Сессий пока нет.';
+  $('list').innerHTML = sessions().map(([k, a]) => `<div class="row"><div>${esc(a[0].date)}<small>${lines(a).map(x => paint(esc(x))).join('<br>')}</small></div><button data-id="${k}" aria-label="Удалить">✕</button></div>`).join('') || 'Сессий пока нет.';
   renderRooms();
   renderGoal();
   check();
