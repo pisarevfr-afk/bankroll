@@ -54,6 +54,10 @@ nav svg{display:block;width:22px;height:22px;margin:0 auto 2px}
 #clock{border-color:#4ade8066}
 #stats div:first-child{grid-column:1/-1}
 .live{margin:8px 0 0;color:var(--gold)}
+#cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
+#cal span{padding:8px 0;border-radius:8px}
+#cal .up{background:#15803d}#cal .down{background:#b91c1c}#cal .zero{background:#555}
+#card{width:100%;border-radius:16px;margin-top:10px}
 </style>
 </head>
 <body>
@@ -78,16 +82,15 @@ nav svg{display:block;width:22px;height:22px;margin:0 auto 2px}
 
 <section id="repBox" hidden><h2>Отчёт за сессию</h2><div id="rep"></div><button id="copy">Скопировать отчёт</button></section>
 
-<section>
-<h2>Хватает ли на лимит</h2>
-<div class="g">
-<label>Бай-ин лимита, $<input id="lim" type="number" inputmode="decimal" value="10"></label>
-<label>Нужно бай-инов<input id="need" type="number" inputmode="numeric" value="30"></label>
-</div>
-<p id="verdict"></p>
-</section>
+<section><h2>Правило банкролла</h2>
+<label>Держать бай-инов на банкролл<input id="need" type="number" inputmode="numeric" min="1" value="100"></label>
+<p id="verdict"></p></section>
 
 <section><h2>По румам</h2><div id="byRoom"></div></section>
+
+<section id="calBox"><h2>Календарь</h2><div class="seg"><button id="prev">Назад</button><button id="next">Вперёд</button></div><p id="month"></p><div id="cal"></div></section>
+<section><h2>Показатели</h2><div id="facts"></div></section>
+<section id="cardBox"><h2>Карточка для друзей</h2><button id="share">Сделать карточку последней сессии</button><img id="card" alt="Карточка сессии" hidden><p id="hint"></p></section>
 
 <section><h2>История сессий</h2><div id="list"></div></section>
 
@@ -121,10 +124,75 @@ const names = {cash:'Кэш', mtt:'Турнир', dep:'Депозит', wd:'Вы
 const bank = () => sum(data, result);
 
 function check() {
-  const n = +$('lim').value > 0 ? bank() / $('lim').value : 0;
-  const ok = n >= +$('need').value;
-  $('verdict').className = ok ? 'w' : 'l';
-  $('verdict').textContent = `У вас ${n.toFixed(1)} бай-инов. ` + (ok ? 'Лимит по вашему правилу подходит.' : 'Маловато, лучше играть ниже.');
+  const need = +$('need').value || 100, max = bank() / need;
+  const ok = [0.5, 1, 2, 3, 5, 11, 22, 33, 55, 109].filter(b => b <= max);
+  $('verdict').textContent = ok.length ? `Ваш ABI: до ${money(max)}. Доступные бай-ины: ${ok.map(b => '$' + b).join(', ')}.` : `Банкролла пока мало для бай-ина $0.50 при запасе ${need}.`;
+  const last = sessions().find(([, a]) => a.some(isGame));
+  if (last) {
+    const g = last[1].filter(isGame), a = sum(g, r => r.in) / (sum(g, count) || 1);
+    if (a > max) $('verdict').textContent += ` В последней сессии ABI ${money(a)}: это выше вашего правила.`;
+  }
+}
+
+let shift = 0;
+function analyze() {
+  const games = data.filter(isGame), d = new Date();
+  d.setDate(1); d.setMonth(d.getMonth() + shift);
+  const ym = d.toLocaleDateString('sv').slice(0, 7);
+  $('month').textContent = d.toLocaleDateString('ru', {month: 'long', year: 'numeric'});
+  const blank = '<span></span>'.repeat((d.getDay() + 6) % 7);
+  const total = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  $('cal').innerHTML = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(x => `<small>${x}</small>`).join('') + blank + Array.from({length: total}, (_, i) => {
+    const day = games.filter(r => r.date === `${ym}-${String(i + 1).padStart(2, '0')}`), p = sum(day, result);
+    return `<span class="${day.length ? (p > 0 ? 'up' : p < 0 ? 'down' : 'zero') : ''}">${i + 1}</span>`;
+  }).join('');
+
+  const results = sessions().reverse().map(([, a]) => a.filter(isGame)).filter(a => a.length).map(a => sum(a, result));
+  let win = 0, lose = 0, w = 0, l = 0, t = 0, peak = 0, down = 0;
+  results.forEach(p => {
+    w = p > 0 ? w + 1 : 0; l = p < 0 ? l + 1 : 0; win = Math.max(win, w); lose = Math.max(lose, l);
+    t += p; peak = Math.max(peak, t); down = Math.max(down, peak - t);
+  });
+  const known = games.filter(r => r.itm != null), played = sum(known, count);
+  const line = (k, v) => `<div class="row"><div>${k}</div><div>${v}</div></div>`;
+  const ranges = [['ABI до $2', 0, 2], ['ABI $2–5', 2, 5], ['ABI $5–11', 5, 11], ['ABI $11–33', 11, 33], ['ABI от $33', 33, Infinity]];
+  $('facts').innerHTML = results.length ? [
+    line('Лучшая сессия', money(Math.max(...results))),
+    line('Худшая сессия', money(Math.min(...results))),
+    line('Плюсовых подряд, максимум', win),
+    line('Минусовых подряд, максимум', lose),
+    line('Самая большая просадка', money(down)),
+    line('ITM', played ? (sum(known, r => r.itm) / played * 100).toFixed(1) + '%' : 'впишите «В призах»'),
+    ...ranges.map(([k, a, b]) => {
+      const g = games.filter(r => count(r) && r.in / count(r) >= a && r.in / count(r) < b), spent = sum(g, r => r.in);
+      return spent ? line(k, `${money(sum(g, result))}, ROI ${(sum(g, result) / spent * 100).toFixed(1)}%`) : '';
+    })
+  ].join('') : 'Сохраните первую сессию.';
+}
+
+function drawCard() {
+  const last = sessions().find(([, a]) => a.some(isGame));
+  if (!last) { $('hint').textContent = 'Сначала сохраните сессию.'; return; }
+  const g = last[1].filter(isGame), p = sum(g, result), spent = sum(g, r => r.in), n = sum(g, count);
+  const c = document.createElement('canvas'); c.width = c.height = 800;
+  const x = c.getContext('2d'), bg = x.createLinearGradient(0, 0, 800, 800);
+  bg.addColorStop(0, '#0d9488'); bg.addColorStop(0.5, '#2a1a66'); bg.addColorStop(1, '#a21caf');
+  x.fillStyle = bg; x.fillRect(0, 0, 800, 800);
+  x.textAlign = 'center';
+  const text = (s, y, size, color = '#fff') => { x.fillStyle = color; x.font = `800 ${size}px system-ui`; x.fillText(s, 400, y, 740); };
+  text('♠ ♥ ♣ ♦', 110, 56, '#ffffff66');
+  text(`Сессия ${last[1][0].date}`, 200, 40);
+  text((p > 0 ? '+' : '') + money(p), 370, 130, p < 0 ? '#fecdd3' : '#86efac');
+  text(`Турниров: ${n}`, 480, 46);
+  text(`ABI: ${abi(spent, n)}`, 550, 46);
+  text(`ROI: ${spent ? (p / spent * 100).toFixed(1) + '%' : '—'}`, 620, 46);
+  text(g.map(roomOf).join(', '), 720, 34, '#ddd6fe');
+  $('card').src = c.toDataURL('image/png'); $('card').hidden = false;
+  $('hint').textContent = 'Нажмите и удерживайте картинку, чтобы сохранить, или сделайте скриншот.';
+  c.toBlob(b => {
+    const files = [new File([b], 'session.png', {type: 'image/png'})];
+    if (navigator.canShare?.({files})) navigator.share({files}).catch(() => {});
+  });
 }
 
 const roomOf = r => r.room || 'Без рума';
@@ -203,7 +271,7 @@ function renderRooms() {
   document.querySelectorAll('#rows input').forEach(i => typed[i.dataset.room + i.dataset.f] = i.value);
   $('rows').innerHTML = form.map(room => {
     const field = (f, label, ph = '') => `<label>${label}<input type="number" inputmode="decimal" min="0" step="any" data-room="${esc(room)}" data-f="${f}" placeholder="${ph}" value="${esc(typed[room + f] ?? '')}"></label>`;
-    return `<fieldset data-name="${esc(room)}"><legend>${badge(room)} ${esc(room)}</legend><div class="g">${field('n', 'Турниров')}${field('in', 'Бай-ины, $')}${field('was', 'Было на счёте, $', roomBal(room).toFixed(2))}${field('end', 'Остаток, $')}${field('bi', 'Бай-ин турнира, $')}<button class="quick">+1 турнир</button></div><p class="live"></p></fieldset>`;
+    return `<fieldset data-name="${esc(room)}"><legend>${badge(room)} ${esc(room)}</legend><div class="g">${field('n', 'Турниров')}${field('itm', 'В призах')}${field('in', 'Бай-ины, $')}${field('was', 'Было на счёте, $', roomBal(room).toFixed(2))}${field('end', 'Остаток, $')}${field('bi', 'Бай-ин турнира, $')}<button class="quick">+1 турнир</button></div><p class="live"></p></fieldset>`;
   }).join('');
   document.querySelectorAll('#rows fieldset').forEach(live);
   $('byRoom').innerHTML = rooms.map(n => {
@@ -258,6 +326,7 @@ function render() {
   renderRooms();
   renderGoal();
   check();
+  analyze();
 }
 
 const save = () => localStorage.setItem('bankroll', JSON.stringify(data));
@@ -284,7 +353,7 @@ $('add').onclick = async () => {
     const diff = Math.round((was - old) * 100) / 100, group = [];
     if (diff) group.push({id: sid + recs.length * 2, sid, date, room, type: diff > 0 ? 'dep' : 'wd', in: Math.abs(diff), out: 0});
     const profit = Math.round((end - was) * 100) / 100;
-    group.push({id: sid + recs.length * 2 + 1, sid, date, room, type: 'mtt', n: +v('n'), in: +v('in'), out: +v('in') + profit, end});
+    group.push({id: sid + recs.length * 2 + 1, sid, date, room, type: 'mtt', itm: v('itm') === '' ? undefined : +v('itm'), n: +v('n'), in: +v('in'), out: +v('in') + profit, end});
     recs.push({box, group});
   }
   if (!recs.length) { $('msg').textContent = 'Заполните хотя бы один рум.'; return; }
@@ -327,7 +396,11 @@ $('list').onclick = e => {
   cloud ? tg.showConfirm('Удалить запись?', del) : del(confirm('Удалить запись?'));
 };
 
-$('lim').oninput = $('need').oninput = check;
+try { $('need').value = localStorage.getItem('need') || 100; } catch (e) {}
+$('need').oninput = () => { try { localStorage.setItem('need', $('need').value); } catch (e) {} check(); };
+$('prev').onclick = () => { shift--; analyze(); };
+$('next').onclick = () => { shift++; analyze(); };
+$('share').onclick = drawCard;
 $('date').value = new Date().toLocaleDateString('sv');
 const user = tg?.initDataUnsafe?.user?.first_name;
 if (user) { $('who').textContent = user; $('ava').textContent = user[0].toUpperCase(); }
@@ -349,10 +422,10 @@ $('timerBtn').onclick = () => {
 tick(); setInterval(tick, 1000);
 const nav = document.createElement('nav');
 const svgIcon = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
-nav.innerHTML = [['home','M3 11l9-8 9 8M5 10v10h14V10','Главная'],['add','M12 5v14M5 12h14','Сессия'],['rooms','M4 5h16v14H4zM4 10h16','Румы'],['hist','M12 7v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18','История']].map(([k, d, t]) => [k, svgIcon(d), t]).map(([k, i, t]) => `<button data-tab="${k}"><span>${i}</span>${t}</button>`).join('');
+nav.innerHTML = [['home','M3 11l9-8 9 8M5 10v10h14V10','Главная'],['add','M12 5v14M5 12h14','Сессия'],['rooms','M4 5h16v14H4zM4 10h16','Румы'],['stat','M4 20V10M10 20V4M16 20v-7M22 20H2','Анализ'],['hist','M12 7v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18','История']].map(([k, d, t]) => [k, svgIcon(d), t]).map(([k, i, t]) => `<button data-tab="${k}"><span>${i}</span>${t}</button>`).join('');
 document.body.append(nav);
 function show(tab) {
-  const groups = {home: ['.top', 'header', '#goal', '#period', '#stats', '#chart'], add: ['#timer', '#rows', '#rep'], rooms: ['#byRoom', '#lim'], hist: ['#list']};
+  const groups = {home: ['.top', 'header', '#goal', '#period', '#stats', '#chart'], add: ['#timer', '#rows', '#rep'], rooms: ['#byRoom', '#need'], stat: ['#cal', '#facts'], hist: ['#card', '#list']};
   for (const [k, list] of Object.entries(groups)) list.forEach(q => {
     const el = document.querySelector(q);
     (el.closest('section') || el).classList.toggle('off', k !== tab);
