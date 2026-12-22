@@ -52,6 +52,8 @@ nav button[aria-current=true]{background:linear-gradient(135deg,#8b5cf6,#0d9488)
 nav svg{display:block;width:22px;height:22px;margin:0 auto 2px}
 #clock,#timer{color:#4ade80}
 #clock{border-color:#4ade8066}
+#stats div:first-child{grid-column:1/-1}
+.live{margin:8px 0 0;color:var(--gold)}
 </style>
 </head>
 <body>
@@ -174,6 +176,14 @@ function saveDraft() {
   try { localStorage.setItem('draft', JSON.stringify(draft)); } catch (e) {}
 }
 
+const abi = (spent, n) => n ? money(spent / n) : '—';
+function live(box) {
+  const v = f => box.querySelector(`[data-f="${f}"]`).value;
+  const was = v('was') === '' ? roomBal(box.dataset.name) : +v('was');
+  const p = +v('end') - was;
+  box.querySelector('.live').textContent = +v('in') > 0 ? `ABI ${abi(+v('in'), +v('n'))}` + (v('end') === '' ? '' : `, результат ${money(p)}, ROI ${(p / v('in') * 100).toFixed(1)}%`) : '';
+}
+
 function renderGoal() {
   const goal = +$('goal').value, now = sum(data, result);
   const part = goal > 0 ? Math.max(0, Math.min(100, now / goal * 100)) : 0;
@@ -193,12 +203,13 @@ function renderRooms() {
   document.querySelectorAll('#rows input').forEach(i => typed[i.dataset.room + i.dataset.f] = i.value);
   $('rows').innerHTML = form.map(room => {
     const field = (f, label, ph = '') => `<label>${label}<input type="number" inputmode="decimal" min="0" step="any" data-room="${esc(room)}" data-f="${f}" placeholder="${ph}" value="${esc(typed[room + f] ?? '')}"></label>`;
-    return `<fieldset data-name="${esc(room)}"><legend>${badge(room)} ${esc(room)}</legend><div class="g">${field('n', 'Турниров')}${field('in', 'Бай-ины, $')}${field('was', 'Было на счёте, $', roomBal(room).toFixed(2))}${field('end', 'Остаток, $')}${field('bi', 'Бай-ин турнира, $')}<button class="quick">+1 турнир</button></div></fieldset>`;
+    return `<fieldset data-name="${esc(room)}"><legend>${badge(room)} ${esc(room)}</legend><div class="g">${field('n', 'Турниров')}${field('in', 'Бай-ины, $')}${field('was', 'Было на счёте, $', roomBal(room).toFixed(2))}${field('end', 'Остаток, $')}${field('bi', 'Бай-ин турнира, $')}<button class="quick">+1 турнир</button></div><p class="live"></p></fieldset>`;
   }).join('');
+  document.querySelectorAll('#rows fieldset').forEach(live);
   $('byRoom').innerHTML = rooms.map(n => {
     const all = data.filter(r => roomOf(r) === n), games = all.filter(isGame);
     const p = sum(games, result), spent = sum(games, r => r.in);
-    return `<div class="row"><label title="Сменить значок">${badge(n)}<input type="file" accept="image/*" data-icon="${esc(n)}" hidden></label><div style="flex:1">${esc(n)}<small>Турниров: ${sum(games, count)}, бай-ины: ${money(spent)}, ROI: ${spent ? (p / spent * 100).toFixed(1) + '%' : '—'}<br>Баланс: ${money(sum(all, result))}</small></div><div class="${p < 0 ? 'l' : 'w'}">${money(p)}</div></div>`;
+    return `<div class="row"><label title="Сменить значок">${badge(n)}<input type="file" accept="image/*" data-icon="${esc(n)}" hidden></label><div style="flex:1">${esc(n)}<small>Турниров: ${sum(games, count)}, ABI: ${abi(spent, sum(games, count))}, бай-ины: ${money(spent)}, ROI: ${spent ? (p / spent * 100).toFixed(1) + '%' : '—'}<br>Баланс: ${money(sum(all, result))}</small></div><div class="${p < 0 ? 'l' : 'w'}">${money(p)}</div></div>`;
   }).join('') || 'Сохраните первую сессию.';
 }
 
@@ -210,8 +221,8 @@ const sessions = () => {
 const lines = a => {
   const games = a.filter(isGame);
   if (!games.length) return a.map(r => `${names[r.type]} ${roomOf(r)}: ${money(r.in)}`);
-  return [...games.map(r => `${roomOf(r)}: турниров ${count(r)}, бай-ины ${money(r.in)}, результат ${money(result(r))}` + (r.end != null ? `, остаток ${money(r.end)}` : '')),
-    `Итого: турниров ${sum(games, count)}, бай-ины ${money(sum(games, r => r.in))}, результат ${money(sum(games, result))}`];
+  return [...games.map(r => `${roomOf(r)}: турниров ${count(r)}, бай-ины ${money(r.in)}, ABI ${abi(r.in, count(r))}, ROI ${r.in ? (result(r) / r.in * 100).toFixed(1) + '%' : '—'}, результат ${money(result(r))}` + (r.end != null ? `, остаток ${money(r.end)}` : '')),
+    `Итого: турниров ${sum(games, count)}, ABI ${abi(sum(games, r => r.in), sum(games, count))}, ROI ${sum(games, r => r.in) ? (sum(games, result) / sum(games, r => r.in) * 100).toFixed(1) + '%' : '—'}, бай-ины ${money(sum(games, r => r.in))}, результат ${money(sum(games, result))}`];
 };
 let report = '';
 function showReport(a) {
@@ -232,6 +243,7 @@ function render() {
   $('stats').innerHTML = [
     ['Прибыль', money(profit)],
     ['ROI', spent ? (profit / spent * 100).toFixed(1) + '%' : '—'],
+    ['ABI', abi(spent, sum(recent, count))],
     ['Бай-ины', money(spent)],
     ['Турниров', sum(recent, count)]
   ].map(([k, v]) => `<div><label>${k}</label><b>${v}</b></div>`).join('');
@@ -350,14 +362,21 @@ function show(tab) {
   tg?.HapticFeedback?.selectionChanged();
 }
 $('byRoom').onchange = e => { const i = e.target; if (i.dataset.icon && i.files[0]) setIcon(i.dataset.icon, i.files[0]); };
-$('rows').oninput = saveDraft;
+$('rows').oninput = e => { saveDraft(); live(e.target.closest('fieldset')); };
 $('rows').onclick = e => {
   if (!e.target.classList.contains('quick')) return;
   const box = e.target.closest('fieldset'), f = n => box.querySelector(`[data-f="${n}"]`);
   if (!(+f('bi').value > 0)) { $('msg').textContent = 'Впишите бай-ин турнира.'; return; }
+  const room = box.dataset.name;
+  if (f('end').value === '' && f('was').value === '' && !data.some(r => roomOf(r) === room)) { $('msg').textContent = `${room}: сначала впишите «Было на счёте».`; return; }
+  const left = f('end').value !== '' ? +f('end').value : f('was').value !== '' ? +f('was').value : roomBal(room);
+  if (left < +f('bi').value) { $('msg').textContent = `${room}: на счёте меньше, чем этот бай-ин. Проверьте остаток.`; return; }
+  f('end').value = Math.round((left - f('bi').value) * 100) / 100;
+  $('msg').textContent = '';
   f('n').value = +f('n').value + 1;
   f('in').value = Math.round((+f('in').value + +f('bi').value) * 100) / 100;
   saveDraft();
+  live(box);
   tg?.HapticFeedback?.impactOccurred('light');
 };
 $('goal').onchange = async () => {
