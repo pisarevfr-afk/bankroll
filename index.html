@@ -37,6 +37,7 @@ svg{width:100%;height:120px}
 <label>Тип<select id="type"><option value="cash">Кэш-сессия</option><option value="mtt">Турнир</option><option value="dep">Депозит / стартовый банкролл</option><option value="wd">Вывод</option></select></label>
 <div class="g">
 <label>Дата<input id="date" type="date"></label>
+<label>Покер-рум<input id="room" list="rooms" placeholder="PokerStars"><datalist id="rooms"></datalist></label>
 <label class="s">Лимит / название<input id="name" placeholder="NL10"></label>
 <label><span id="inL">Бай-ин, $</span><input id="in" type="number" inputmode="decimal" min="0" step="0.01"></label>
 <label class="s">Кэшаут / приз, $<input id="out" type="number" inputmode="decimal" min="0" step="0.01"></label>
@@ -55,6 +56,8 @@ svg{width:100%;height:120px}
 </div>
 <p id="verdict"></p>
 </section>
+
+<section><h2>По румам</h2><div id="byRoom"></div></section>
 
 <section><h2>История</h2><div id="list"></div></section>
 
@@ -94,6 +97,19 @@ function check() {
   $('verdict').textContent = `У вас ${n.toFixed(1)} бай-инов. ` + (ok ? 'Лимит по вашему правилу подходит.' : 'Маловато, лучше играть ниже.');
 }
 
+const roomOf = r => r.room || 'Без рума';
+
+function renderRooms() {
+  const rooms = [...new Set(data.map(roomOf))];
+  $('rooms').innerHTML = rooms.filter(n => n !== 'Без рума').map(n => `<option value="${esc(n)}">`).join('');
+  $('byRoom').innerHTML = rooms.map(n => {
+    const all = data.filter(r => roomOf(r) === n), games = all.filter(isGame);
+    const p = sum(games, result), spent = sum(games, r => r.in);
+    const timed = games.filter(r => r.hours > 0), h = sum(timed, r => r.hours);
+    return `<div class="row"><div>${esc(n)}<small>Сессий: ${games.length}, ROI: ${spent ? (p / spent * 100).toFixed(1) + '%' : '—'}, в час: ${h ? money(sum(timed, result) / h) : '—'}<br>Баланс: ${money(sum(all, result))}</small></div><div class="${p < 0 ? 'l' : 'w'}">${money(p)}</div></div>`;
+  }).join('') || 'Добавьте запись и укажите рум.';
+}
+
 function render() {
   data.sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
   const games = data.filter(isGame);
@@ -113,7 +129,8 @@ function render() {
   const min = Math.min(...pts), range = Math.max(...pts) - min || 1;
   $('chart').innerHTML = `<polyline fill="none" stroke="var(--win)" stroke-width="2" vector-effect="non-scaling-stroke" points="${pts.map((v, i) => `${i / (pts.length - 1 || 1) * 300},${95 - (v - min) / range * 90}`).join(' ')}"/>`;
 
-  $('list').innerHTML = [...data].reverse().map(r => `<div class="row"><div>${names[r.type]} ${esc(r.name)}<small>${esc(r.date)} ${esc(r.note)}</small></div><div class="${result(r) < 0 ? 'l' : 'w'}">${money(result(r))}</div><button data-id="${r.id}" aria-label="Удалить">✕</button></div>`).join('') || 'Записей пока нет. Начните с депозита: внесите текущий банкролл.';
+  $('list').innerHTML = [...data].reverse().map(r => `<div class="row"><div>${names[r.type]} ${esc(r.name)}<small>${esc(r.date)} ${esc(r.room || '')} ${esc(r.note)}</small></div><div class="${result(r) < 0 ? 'l' : 'w'}">${money(result(r))}</div><button data-id="${r.id}" aria-label="Удалить">✕</button></div>`).join('') || 'Записей пока нет. Начните с депозита: внесите текущий банкролл.';
+  renderRooms();
   check();
 }
 
@@ -123,6 +140,7 @@ $('add').onclick = async () => {
   const type = $('type').value, game = isGame({type});
   const r = {id: Date.now(), type, date: $('date').value, in: +$('in').value,
     out: game ? +$('out').value : 0, hours: game ? +$('hours').value : 0,
+    room: [...data.map(x => x.room), $('room').value.trim().slice(0, 30)].find(n => n && n.toLowerCase() === $('room').value.trim().slice(0, 30).toLowerCase()) || '',
     name: game ? $('name').value.slice(0, 40) : '', note: $('note').value.slice(0, 300)};
   if (!r.date || $('in').value === '' || (game && $('out').value === '') || r.in < 0 || r.out < 0) {
     $('msg').textContent = 'Заполните дату и суммы (если ничего не выиграли, впишите 0).'; return;
