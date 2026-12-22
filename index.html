@@ -35,11 +35,20 @@ nav button{margin:0;padding:6px 2px;background:none;box-shadow:none;color:var(--
 nav button span{display:block;font-size:20px}
 nav button[aria-current=true]{background:var(--blue);color:#fff}
 .ic{display:inline-grid;place-items:center;width:36px;height:36px;border-radius:10px;object-fit:cover;vertical-align:middle;color:#fff;font-size:13px;font-weight:700}
+.bar{height:12px;border-radius:9px;background:#0e1223;overflow:hidden;margin-bottom:10px}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--blue),var(--gold));transition:width .5s}
+.seg{display:flex;gap:6px;margin-top:12px}
+.seg button{margin:0;background:var(--card);box-shadow:none;color:var(--mut)}
+.seg button[aria-pressed=true]{background:var(--blue);color:#fff}
+.quick{align-self:end;margin:0}
+nav svg{display:block;width:22px;height:22px;margin:0 auto 2px}
 </style>
 </head>
 <body>
 <div id="hello">Добро пожаловать</div>
 <header>Банкролл<div id="bank">$0</div><div id="bi"></div></header>
+<section id="goalBox"><h2>Цель</h2><p id="goalText"></p><div class="bar"><i id="goalBar"></i></div><label>Хочу дойти до, $<input id="goal" type="number" inputmode="decimal" min="0"></label></section>
+<div id="period" class="seg"><button data-d="7">Неделя</button><button data-d="30">Месяц</button><button data-d="0" aria-pressed="true">Всё время</button></div>
 
 <section class="g" id="stats"></section>
 <section><h2>График банкролла</h2><svg id="chart" viewBox="0 0 300 100" preserveAspectRatio="none"></svg></section>
@@ -145,14 +154,34 @@ function setIcon(room, file) {
   img.src = URL.createObjectURL(file);
 }
 
+let days = 0, draft = {};
+try { draft = JSON.parse(localStorage.getItem('draft') || '{}'); } catch (e) {}
+function saveDraft() {
+  draft = {};
+  document.querySelectorAll('#rows input').forEach(i => { if (i.value !== '') draft[i.dataset.room + i.dataset.f] = i.value; });
+  try { localStorage.setItem('draft', JSON.stringify(draft)); } catch (e) {}
+}
+
+function renderGoal() {
+  const goal = +$('goal').value, now = sum(data, result);
+  const part = goal > 0 ? Math.max(0, Math.min(100, now / goal * 100)) : 0;
+  $('goalBar').style.width = part + '%';
+  $('goalText').textContent = !goal ? 'Задайте сумму, к которой идёте.' : now >= goal ? 'Цель достигнута' : `${money(now)} из ${money(goal)} (${Math.floor(part)}%), осталось ${money(goal - now)}`;
+}
+
+async function loadGoal() {
+  try { $('goal').value = (cloud ? await call('getItem', 'goal') : localStorage.getItem('goal')) || ''; } catch (e) {}
+  renderGoal();
+}
+
 function renderRooms() {
   const rooms = [...new Set(data.map(roomOf))];
   const form = [...new Set(['PokerStars', 'GGPoker', ...rooms.filter(n => n !== 'Без рума'), ...extra])];
-  const typed = {};
+  const typed = {...draft};
   document.querySelectorAll('#rows input').forEach(i => typed[i.dataset.room + i.dataset.f] = i.value);
   $('rows').innerHTML = form.map(room => {
     const field = (f, label, ph = '') => `<label>${label}<input type="number" inputmode="decimal" min="0" step="any" data-room="${esc(room)}" data-f="${f}" placeholder="${ph}" value="${esc(typed[room + f] ?? '')}"></label>`;
-    return `<fieldset data-name="${esc(room)}"><legend>${badge(room)} ${esc(room)}</legend><div class="g">${field('n', 'Турниров')}${field('in', 'Бай-ины, $')}${field('was', 'Было на счёте, $', roomBal(room).toFixed(2))}${field('end', 'Остаток, $')}</div></fieldset>`;
+    return `<fieldset data-name="${esc(room)}"><legend>${badge(room)} ${esc(room)}</legend><div class="g">${field('n', 'Турниров')}${field('in', 'Бай-ины, $')}${field('was', 'Было на счёте, $', roomBal(room).toFixed(2))}${field('end', 'Остаток, $')}${field('bi', 'Бай-ин турнира, $')}<button class="quick">+1 турнир</button></div></fieldset>`;
   }).join('');
   $('byRoom').innerHTML = rooms.map(n => {
     const all = data.filter(r => roomOf(r) === n), games = all.filter(isGame);
@@ -183,23 +212,27 @@ function showReport(a) {
 function render() {
   data.sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
   const games = data.filter(isGame);
-  const profit = sum(games, result), spent = sum(games, r => r.in);
+  const from = days ? new Date(Date.now() - (days - 1) * 864e5).toLocaleDateString('sv') : '';
+  const recent = games.filter(r => r.date >= from);
+  const profit = sum(recent, result), spent = sum(recent, r => r.in);
   $('bank').textContent = money(bank());
   $('bi').textContent = 'Турниров: ' + sum(games, count);
   $('stats').innerHTML = [
     ['Прибыль', money(profit)],
     ['ROI', spent ? (profit / spent * 100).toFixed(1) + '%' : '—'],
     ['Бай-ины', money(spent)],
-    ['Турниров', sum(games, count)]
+    ['Турниров', sum(recent, count)]
   ].map(([k, v]) => `<div><label>${k}</label><b>${v}</b></div>`).join('');
 
   let t = 0;
   const pts = [0, ...data.map(r => t += result(r))];
   const min = Math.min(...pts), range = Math.max(...pts) - min || 1;
-  $('chart').innerHTML = `<polyline fill="none" stroke="var(--win)" stroke-width="2" vector-effect="non-scaling-stroke" points="${pts.map((v, i) => `${i / (pts.length - 1 || 1) * 300},${95 - (v - min) / range * 90}`).join(' ')}"/>`;
+  const line = pts.map((v, i) => `${i / (pts.length - 1 || 1) * 300},${95 - (v - min) / range * 90}`).join(' ');
+  $('chart').innerHTML = `<polygon fill="var(--blue)" opacity=".25" points="0,100 ${line} ${pts.length > 1 ? 300 : 0},100"/><polyline fill="none" stroke="var(--win)" stroke-width="2" vector-effect="non-scaling-stroke" points="${pts.map((v, i) => `${i / (pts.length - 1 || 1) * 300},${95 - (v - min) / range * 90}`).join(' ')}"/>`;
 
   $('list').innerHTML = sessions().map(([k, a]) => `<div class="row"><div>${esc(a[0].date)}<small>${lines(a).map(esc).join('<br>')}</small></div><button data-id="${k}" aria-label="Удалить">✕</button></div>`).join('') || 'Сессий пока нет.';
   renderRooms();
+  renderGoal();
   check();
 }
 
@@ -240,6 +273,7 @@ $('add').onclick = async () => {
         if (!cloud) save();
       }
       box.querySelectorAll('input').forEach(i => i.value = '');
+      saveDraft();
     }
     $('msg').textContent = 'Сессия сохранена';
     showReport(data.filter(r => r.sid === sid));
@@ -274,10 +308,11 @@ $('date').value = new Date().toLocaleDateString('sv');
 const user = tg?.initDataUnsafe?.user?.first_name;
 if (user) $('hello').textContent = 'Добро пожаловать, ' + user;
 const nav = document.createElement('nav');
-nav.innerHTML = [['home','⌂','Главная'],['add','＋','Сессия'],['rooms','♠','Румы'],['hist','≡','История']].map(([k, i, t]) => `<button data-tab="${k}"><span>${i}</span>${t}</button>`).join('');
+const svgIcon = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+nav.innerHTML = [['home','M3 11l9-8 9 8M5 10v10h14V10','Главная'],['add','M12 5v14M5 12h14','Сессия'],['rooms','M4 5h16v14H4zM4 10h16','Румы'],['hist','M12 7v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18','История']].map(([k, d, t]) => [k, svgIcon(d), t]).map(([k, i, t]) => `<button data-tab="${k}"><span>${i}</span>${t}</button>`).join('');
 document.body.append(nav);
 function show(tab) {
-  const groups = {home: ['#hello', 'header', '#stats', '#chart'], add: ['#rows', '#rep'], rooms: ['#byRoom', '#lim'], hist: ['#list']};
+  const groups = {home: ['#hello', 'header', '#goal', '#period', '#stats', '#chart'], add: ['#rows', '#rep'], rooms: ['#byRoom', '#lim'], hist: ['#list']};
   for (const [k, list] of Object.entries(groups)) list.forEach(q => {
     const el = document.querySelector(q);
     (el.closest('section') || el).classList.toggle('off', k !== tab);
@@ -287,9 +322,30 @@ function show(tab) {
   tg?.HapticFeedback?.selectionChanged();
 }
 $('byRoom').onchange = e => { const i = e.target; if (i.dataset.icon && i.files[0]) setIcon(i.dataset.icon, i.files[0]); };
+$('rows').oninput = saveDraft;
+$('rows').onclick = e => {
+  if (!e.target.classList.contains('quick')) return;
+  const box = e.target.closest('fieldset'), f = n => box.querySelector(`[data-f="${n}"]`);
+  if (!(+f('bi').value > 0)) { $('msg').textContent = 'Впишите бай-ин турнира.'; return; }
+  f('n').value = +f('n').value + 1;
+  f('in').value = Math.round((+f('in').value + +f('bi').value) * 100) / 100;
+  saveDraft();
+  tg?.HapticFeedback?.impactOccurred('light');
+};
+$('goal').onchange = async () => {
+  renderGoal();
+  try { if (cloud) await call('setItem', 'goal', $('goal').value); else localStorage.setItem('goal', $('goal').value); } catch (e) {}
+};
+$('period').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  days = +b.dataset.d;
+  $('period').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
+  render();
+};
 nav.onclick = e => { const b = e.target.closest('button'); if (b) show(b.dataset.tab); };
 show('home');
-load().then(loadIcons);
+load().then(loadIcons).then(loadGoal);
 </script>
 </body>
 </html>
