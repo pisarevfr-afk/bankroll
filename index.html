@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Банкролл</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:#0b0e1a;--card:#151a2c;--ink:#eef1ff;--mut:#8b93b0;--win:#4ade80;--loss:#fb7185;--blue:#3b7bff;--gold:#f5c451;color-scheme:dark}
+*{box-sizing:border-box}
+[hidden],.off{display:none!important}
+body{margin:0;padding:12px 12px calc(90px + env(safe-area-inset-bottom));background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}
+#hello{color:var(--mut);margin:2px 4px 12px}
+header{border-radius:22px;padding:28px 20px;text-align:center;border:1px solid #f5c45166;background:radial-gradient(circle at 50% 0,#2f6bff,#101a45 70%);color:#cdd8ff}
+#bank{font-size:44px;font-weight:800;color:#fff;text-shadow:0 0 22px #7aa8ff}
+section{background:var(--card);border:1px solid #ffffff14;border-radius:18px;padding:14px;margin-top:12px;animation:in .25s}
+@keyframes in{from{opacity:0;transform:translateX(14px)}}
+@media(prefers-reduced-motion:reduce){section{animation:none}}
+h2{font-size:13px;color:var(--gold);margin:0 0 10px}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+label{display:block;font-size:13px;color:var(--mut)}
+input,button{width:100%;min-width:0;font:inherit;padding:11px;border-radius:12px;border:1px solid #ffffff1f;background:#0e1223;color:var(--ink)}
+button{background:var(--blue);border:0;font-weight:600;margin-top:10px;box-shadow:0 4px 16px #3b7bff55}
+button:active{transform:scale(.97)}
+fieldset{border:1px solid #ffffff1f;border-radius:14px;margin:10px 0}
+legend{font-weight:700;color:var(--gold)}
+b{font-size:20px}
+.w{color:var(--win)}.l{color:var(--loss)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:11px;margin-top:8px;background:#0e1223;border-radius:14px}
+.row small{display:block;color:var(--mut)}
+.row button{width:auto;margin:0;padding:4px 9px;background:none;box-shadow:none;color:var(--mut)}
+svg{width:100%;height:120px}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:6px;padding:8px 8px calc(8px + env(safe-area-inset-bottom));background:#101426;border-top:1px solid #ffffff14}
+nav button{margin:0;padding:6px 2px;background:none;box-shadow:none;color:var(--mut);font-size:12px}
+nav button span{display:block;font-size:20px}
+nav button[aria-current=true]{background:var(--blue);color:#fff}
+.ic{display:inline-grid;place-items:center;width:36px;height:36px;border-radius:10px;object-fit:cover;vertical-align:middle;color:#fff;font-size:13px;font-weight:700}
+</style>
+</head>
+<body>
+<div id="hello">Добро пожаловать</div>
+<header>Банкролл<div id="bank">$0</div><div id="bi"></div></header>
+
+<section class="g" id="stats"></section>
+<section><h2>График банкролла</h2><svg id="chart" viewBox="0 0 300 100" preserveAspectRatio="none"></svg></section>
+
+<section>
+<h2>Новая сессия</h2>
+<label>Дата<input id="date" type="date"></label>
+<div id="rows"></div>
+<div class="g"><input id="newRoom" placeholder="Другой рум" aria-label="Название рума"><button id="addRoom" style="margin:0">Добавить рум</button></div>
+<button id="add">Сохранить сессию</button>
+<div id="msg" role="status"></div>
+</section>
+
+<section id="repBox" hidden><h2>Отчёт за сессию</h2><div id="rep"></div><button id="copy">Скопировать отчёт</button></section>
+
+<section>
+<h2>Хватает ли на лимит</h2>
+<div class="g">
+<label>Бай-ин лимита, $<input id="lim" type="number" inputmode="decimal" value="10"></label>
+<label>Нужно бай-инов<input id="need" type="number" inputmode="numeric" value="30"></label>
+</div>
+<p id="verdict"></p>
+</section>
+
+<section><h2>По румам</h2><div id="byRoom"></div></section>
+
+<section><h2>История сессий</h2><div id="list"></div></section>
+
+<script>
+const tg = window.Telegram?.WebApp;
+tg?.ready(); tg?.expand();
+const cloud = tg?.initData && tg.isVersionAtLeast('6.9') ? tg.CloudStorage : null;
+const $ = id => document.getElementById(id);
+const call = (fn, ...a) => new Promise((ok, no) => cloud[fn](...a, (e, r) => e ? no(e) : ok(r)));
+let data = [];
+
+async function load() {
+  try {
+    if (cloud) {
+      const keys = (await call('getKeys')).filter(k => k.startsWith('r_'));
+      for (let i = 0; i < keys.length; i += 100) {
+        const part = await call('getItems', keys.slice(i, i + 100));
+        data.push(...Object.values(part).map(v => JSON.parse(v)));
+      }
+    } else data = JSON.parse(localStorage.getItem('bankroll') || '[]');
+  } catch (e) { $('msg').textContent = 'Не удалось загрузить записи. Закройте и откройте приложение.'; return; }
+  render();
+}
+
+const isGame = r => r.type === 'cash' || r.type === 'mtt';
+const result = r => isGame(r) ? r.out - r.in : r.type === 'dep' ? r.in : -r.in;
+const money = n => (n < 0 ? '−$' : '$') + Math.abs(n).toFixed(2);
+const sum = (a, f) => a.reduce((s, r) => s + f(r), 0);
+const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+const names = {cash:'Кэш', mtt:'Турнир', dep:'Депозит', wd:'Вывод'};
+const bank = () => sum(data, result);
+
+function check() {
+  const n = +$('lim').value > 0 ? bank() / $('lim').value : 0;
+  const ok = n >= +$('need').value;
+  $('verdict').className = ok ? 'w' : 'l';
+  $('verdict').textContent = `У вас ${n.toFixed(1)} бай-инов. ` + (ok ? 'Лимит по вашему правилу подходит.' : 'Маловато, лучше играть ниже.');
+}
+
+const roomOf = r => r.room || 'Без рума';
+
+const count = r => isGame(r) ? r.n ?? 1 : 0;
+const extra = [];
+const roomBal = n => Math.round(sum(data.filter(r => roomOf(r) === n), result) * 100) / 100;
+
+const icons = {};
+const iconKey = n => 'i_' + [...n].reduce((h, c) => (h * 31 + c.codePointAt(0)) >>> 0, 7);
+const badge = n => icons[n] ? `<img class="ic" src="${esc(icons[n])}" alt="">` : `<span class="ic" style="background:hsl(${parseInt(iconKey(n).slice(2)) % 360} 60% 42%)">${esc(n.slice(0, 2).toUpperCase())}</span>`;
+
+async function loadIcons() {
+  try {
+    let values = [];
+    if (cloud) {
+      const keys = (await call('getKeys')).filter(k => k.startsWith('i_'));
+      if (keys.length) values = Object.values(await call('getItems', keys));
+    } else values = Object.keys(localStorage).filter(k => k.startsWith('i_')).map(k => localStorage.getItem(k));
+    values.forEach(v => { const x = JSON.parse(v); icons[x.room] = x.src; });
+    render();
+  } catch (e) {}
+}
+
+function setIcon(room, file) {
+  const img = new Image();
+  img.onload = async () => {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const x = c.getContext('2d'), k = 64 / Math.min(img.width, img.height);
+    x.fillStyle = '#fff'; x.fillRect(0, 0, 64, 64);
+    x.drawImage(img, (64 - img.width * k) / 2, (64 - img.height * k) / 2, img.width * k, img.height * k);
+    let q = 0.8, src = c.toDataURL('image/jpeg', q);
+    while (src.length > 3800 && q > 0.3) src = c.toDataURL('image/jpeg', q -= 0.1);
+    const value = JSON.stringify({room, src});
+    try {
+      if (cloud) await call('setItem', iconKey(room), value); else localStorage.setItem(iconKey(room), value);
+      icons[room] = src; render();
+    } catch (e) { $('msg').textContent = 'Не удалось сохранить значок.'; }
+    URL.revokeObjectURL(img.src);
+  };
+  img.src = URL.createObjectURL(file);
+}
+
+function renderRooms() {
+  const rooms = [...new Set(data.map(roomOf))];
+  const form = [...new Set(['PokerStars', 'GGPoker', ...rooms.filter(n => n !== 'Без рума'), ...extra])];
+  const typed = {};
+  document.querySelectorAll('#rows input').forEach(i => typed[i.dataset.room + i.dataset.f] = i.value);
+  $('rows').innerHTML = form.map(room => {
+    const field = (f, label, ph = '') => `<label>${label}<input type="number" inputmode="decimal" min="0" step="any" data-room="${esc(room)}" data-f="${f}" placeholder="${ph}" value="${esc(typed[room + f] ?? '')}"></label>`;
+    return `<fieldset data-name="${esc(room)}"><legend>${badge(room)} ${esc(room)}</legend><div class="g">${field('n', 'Турниров')}${field('in', 'Бай-ины, $')}${field('was', 'Было на счёте, $', roomBal(room).toFixed(2))}${field('end', 'Остаток, $')}</div></fieldset>`;
+  }).join('');
+  $('byRoom').innerHTML = rooms.map(n => {
+    const all = data.filter(r => roomOf(r) === n), games = all.filter(isGame);
+    const p = sum(games, result), spent = sum(games, r => r.in);
+    return `<div class="row"><label title="Сменить значок">${badge(n)}<input type="file" accept="image/*" data-icon="${esc(n)}" hidden></label><div style="flex:1">${esc(n)}<small>Турниров: ${sum(games, count)}, бай-ины: ${money(spent)}, ROI: ${spent ? (p / spent * 100).toFixed(1) + '%' : '—'}<br>Баланс: ${money(sum(all, result))}</small></div><div class="${p < 0 ? 'l' : 'w'}">${money(p)}</div></div>`;
+  }).join('') || 'Сохраните первую сессию.';
+}
+
+const sessions = () => {
+  const m = new Map();
+  data.forEach(r => { const k = r.sid || r.id; m.set(k, [...(m.get(k) || []), r]); });
+  return [...m].reverse();
+};
+const lines = a => {
+  const games = a.filter(isGame);
+  if (!games.length) return a.map(r => `${names[r.type]} ${roomOf(r)}: ${money(r.in)}`);
+  return [...games.map(r => `${roomOf(r)}: турниров ${count(r)}, бай-ины ${money(r.in)}, результат ${money(result(r))}` + (r.end != null ? `, остаток ${money(r.end)}` : '')),
+    `Итого: турниров ${sum(games, count)}, бай-ины ${money(sum(games, r => r.in))}, результат ${money(sum(games, result))}`];
+};
+let report = '';
+function showReport(a) {
+  const l = [`Сессия ${a[0].date}`, ...lines(a)];
+  report = l.join('\n');
+  $('rep').innerHTML = l.map(x => `<p>${esc(x)}</p>`).join('');
+  $('repBox').hidden = false;
+}
+
+function render() {
+  data.sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+  const games = data.filter(isGame);
+  const profit = sum(games, result), spent = sum(games, r => r.in);
+  $('bank').textContent = money(bank());
+  $('bi').textContent = 'Турниров: ' + sum(games, count);
+  $('stats').innerHTML = [
+    ['Прибыль', money(profit)],
+    ['ROI', spent ? (profit / spent * 100).toFixed(1) + '%' : '—'],
+    ['Бай-ины', money(spent)],
+    ['Турниров', sum(games, count)]
+  ].map(([k, v]) => `<div><label>${k}</label><b>${v}</b></div>`).join('');
+
+  let t = 0;
+  const pts = [0, ...data.map(r => t += result(r))];
+  const min = Math.min(...pts), range = Math.max(...pts) - min || 1;
+  $('chart').innerHTML = `<polyline fill="none" stroke="var(--win)" stroke-width="2" vector-effect="non-scaling-stroke" points="${pts.map((v, i) => `${i / (pts.length - 1 || 1) * 300},${95 - (v - min) / range * 90}`).join(' ')}"/>`;
+
+  $('list').innerHTML = sessions().map(([k, a]) => `<div class="row"><div>${esc(a[0].date)}<small>${lines(a).map(esc).join('<br>')}</small></div><button data-id="${k}" aria-label="Удалить">✕</button></div>`).join('') || 'Сессий пока нет.';
+  renderRooms();
+  check();
+}
+
+const save = () => localStorage.setItem('bankroll', JSON.stringify(data));
+
+$('addRoom').onclick = () => {
+  const n = $('newRoom').value.trim().slice(0, 30);
+  if (n) extra.push(n);
+  $('newRoom').value = '';
+  renderRooms();
+};
+
+$('add').onclick = async () => {
+  const date = $('date').value, sid = Date.now(), recs = [];
+  const boxes = [...document.querySelectorAll('#rows fieldset')];
+  for (const box of boxes) {
+    const room = box.dataset.name;
+    const v = f => box.querySelector(`[data-f="${f}"]`).value;
+    if (!['n', 'in', 'was', 'end'].some(f => v(f) !== '')) continue;
+    const old = roomBal(room), was = v('was') === '' ? old : +v('was'), end = +v('end');
+    const known = v('was') !== '' || data.some(r => roomOf(r) === room);
+    if (!date || !known || ['n', 'in', 'end'].some(f => v(f) === '' || +v(f) < 0)) {
+      $('msg').textContent = `${room}: заполните турниры, бай-ины и остаток. В первый раз укажите и «Было на счёте».`; return;
+    }
+    const diff = Math.round((was - old) * 100) / 100, group = [];
+    if (diff) group.push({id: sid + recs.length * 2, sid, date, room, type: diff > 0 ? 'dep' : 'wd', in: Math.abs(diff), out: 0});
+    const profit = Math.round((end - was) * 100) / 100;
+    group.push({id: sid + recs.length * 2 + 1, sid, date, room, type: 'mtt', n: +v('n'), in: +v('in'), out: +v('in') + profit, end});
+    recs.push({box, group});
+  }
+  if (!recs.length) { $('msg').textContent = 'Заполните хотя бы один рум.'; return; }
+  $('add').disabled = true;
+  try {
+    for (const {box, group} of recs) {
+      for (const r of group) {
+        if (cloud) await call('setItem', 'r_' + r.id, JSON.stringify(r));
+        data.push(r);
+        if (!cloud) save();
+      }
+      box.querySelectorAll('input').forEach(i => i.value = '');
+    }
+    $('msg').textContent = 'Сессия сохранена';
+    showReport(data.filter(r => r.sid === sid));
+  } catch (e) { $('msg').textContent = 'Сохранилось не всё. Нажмите «Сохранить» ещё раз.'; }
+  render();
+  $('add').disabled = false;
+};
+
+$('copy').onclick = () => navigator.clipboard.writeText(report)
+  .then(() => $('copy').textContent = 'Отчёт скопирован', () => $('copy').textContent = 'Не удалось скопировать');
+
+$('list').onclick = e => {
+  const id = +e.target.dataset.id;
+  if (!id) return;
+  const del = async yes => {
+    if (!yes) return;
+    try {
+      for (const r of data.filter(r => (r.sid || r.id) === id)) {
+        if (cloud) await call('removeItem', 'r_' + r.id);
+        data = data.filter(x => x !== r);
+        if (!cloud) save();
+      }
+      $('repBox').hidden = true;
+      render();
+    } catch (err) { $('msg').textContent = 'Не удалось удалить.'; }
+  };
+  cloud ? tg.showConfirm('Удалить запись?', del) : del(confirm('Удалить запись?'));
+};
+
+$('lim').oninput = $('need').oninput = check;
+$('date').value = new Date().toLocaleDateString('sv');
+const user = tg?.initDataUnsafe?.user?.first_name;
+if (user) $('hello').textContent = 'Добро пожаловать, ' + user;
+const nav = document.createElement('nav');
+nav.innerHTML = [['home','⌂','Главная'],['add','＋','Сессия'],['rooms','♠','Румы'],['hist','≡','История']].map(([k, i, t]) => `<button data-tab="${k}"><span>${i}</span>${t}</button>`).join('');
+document.body.append(nav);
+function show(tab) {
+  const groups = {home: ['#hello', 'header', '#stats', '#chart'], add: ['#rows', '#rep'], rooms: ['#byRoom', '#lim'], hist: ['#list']};
+  for (const [k, list] of Object.entries(groups)) list.forEach(q => {
+    const el = document.querySelector(q);
+    (el.closest('section') || el).classList.toggle('off', k !== tab);
+  });
+  nav.querySelectorAll('button').forEach(b => b.setAttribute('aria-current', b.dataset.tab === tab));
+  scrollTo(0, 0);
+  tg?.HapticFeedback?.selectionChanged();
+}
+$('byRoom').onchange = e => { const i = e.target; if (i.dataset.icon && i.files[0]) setIcon(i.dataset.icon, i.files[0]); };
+nav.onclick = e => { const b = e.target.closest('button'); if (b) show(b.dataset.tab); };
+show('home');
+load().then(loadIcons);
+</script>
+</body>
+</html>
