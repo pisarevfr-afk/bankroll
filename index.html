@@ -276,11 +276,14 @@ function setIcon(room, file) {
   img.src = URL.createObjectURL(file);
 }
 
-let days = 0, draft = {};
+let days = 0, draft = {}, pending = [];
+try { localStorage.removeItem('imported'); pending = JSON.parse(localStorage.getItem('pending') || '[]'); } catch (e) {}
+const keepPending = () => { try { localStorage.setItem('pending', JSON.stringify(pending)); } catch (e) {} };
 try { draft = JSON.parse(localStorage.getItem('draft') || '{}'); } catch (e) {}
 function saveDraft() {
   draft = {};
   document.querySelectorAll('#rows input').forEach(i => { if (i.value !== '') draft[i.dataset.room + i.dataset.f] = i.value; });
+  if (!draft['PokerOKn'] && !draft['PokerOKin'] && pending.length) { pending = []; keepPending(); }
   try { localStorage.setItem('draft', JSON.stringify(draft)); } catch (e) {}
 }
 
@@ -340,10 +343,12 @@ async function importFiles(files) {
       }
     }
     if (!found.size) { $('found').textContent = 'Турниров не найдено. Нужны файлы истории или итогов турниров из PokerOK.'; return; }
-    let done = [];
-    try { done = JSON.parse(localStorage.getItem('imported') || '[]'); } catch (e) {}
-    const fresh = [...found.values()].filter(t => !done.includes(t.id)).sort((a, b) => a.when.localeCompare(b.when));
-    if (!fresh.length) { $('found').textContent = 'Эти турниры уже добавлены.'; return; }
+    const saved = new Set(data.flatMap(r => r.tids || [])), inForm = new Set(pending);
+    const fresh = [...found.values()].filter(t => !saved.has(t.id) && !inForm.has(t.id)).sort((a, b) => a.when.localeCompare(b.when));
+    if (!fresh.length) {
+      const where = [...found.keys()].every(id => saved.has(id)) ? 'в сохранённых сессиях (вкладка «История»). Чтобы загрузить заново, удалите эту сессию.' : 'в форме на вкладке «Сессия». Впишите остаток и сохраните сессию.';
+      $('found').textContent = 'Эти турниры уже добавлены ' + where; return;
+    }
     const cost = sum(fresh, t => t.buy * t.entries), prizes = sum(fresh, t => t.prize), entries = sum(fresh, t => t.entries);
     const full = fresh.every(t => t.summary);
     const box = document.querySelector('fieldset[data-name="PokerOK"]'), f = n => box.querySelector(`[data-f="${n}"]`);
@@ -356,7 +361,7 @@ async function importFiles(files) {
     if (full && base !== null) { f('end').value = Math.round((base - cost + prizes) * 100) / 100; note = 'Остаток посчитан: было минус бай-ины плюс призы. Сверьте с кабинетом рума и поправьте, если были депозиты или вывод.'; }
     else if (full) note = 'Впишите «Было на счёте», и остаток посчитается по призам (или впишите его сами).';
     saveDraft(); live(box);
-    try { localStorage.setItem('imported', JSON.stringify([...done, ...fresh.map(t => t.id)].slice(-2000))); } catch (e) {}
+    pending.push(...fresh.map(t => t.id)); keepPending();
     $('found').innerHTML = `<p>Добавлено входов: ${entries}, бай-ины ${money(cost)}` + (full ? `, призы ${money(prizes)}` : '') + `. ${note}` + (full ? '' : ' Призов в этих файлах нет: для них загрузите итоги турниров.') + '</p>' +
       fresh.map(t => `<div class="row"><div>${esc(t.name)}<small>${esc(t.when)}${t.summary ? `, место ${esc(t.place)}${t.entries > 1 ? ', входов ' + t.entries : ''}` : ''}</small></div><div>${t.summary ? paint('результат ' + money(t.prize - t.buy * t.entries)) .replace('результат ', '') : money(t.buy)}</div></div>`).join('');
   } catch (e) { $('found').textContent = 'Не получилось прочитать файл. Попробуйте распаковать архив и выбрать файлы .txt.'; }
@@ -463,7 +468,7 @@ $('add').onclick = async () => {
     const diff = Math.round((was - old) * 100) / 100, group = [];
     if (diff) group.push({id: sid + recs.length * 2, sid, date, room, type: diff > 0 ? 'dep' : 'wd', in: Math.abs(diff), out: 0});
     const profit = Math.round((end - was) * 100) / 100;
-    group.push({id: sid + recs.length * 2 + 1, sid, date, room, type: 'mtt', itm: v('itm') === '' ? undefined : +v('itm'), n: +v('n'), in: +v('in'), out: +v('in') + profit, end});
+    group.push({id: sid + recs.length * 2 + 1, sid, date, room, type: 'mtt', tids: room === 'PokerOK' && pending.length ? [...pending] : undefined, itm: v('itm') === '' ? undefined : +v('itm'), n: +v('n'), in: +v('in'), out: +v('in') + profit, end});
     recs.push({box, group});
   }
   if (!recs.length) { $('msg').textContent = 'Заполните хотя бы один рум.'; return; }
@@ -478,6 +483,7 @@ $('add').onclick = async () => {
       box.querySelectorAll('input').forEach(i => i.value = '');
       saveDraft();
     }
+    pending = []; keepPending();
     $('msg').textContent = 'Сессия сохранена';
     showReport(data.filter(r => r.sid === sid));
   } catch (e) { $('msg').textContent = 'Сохранилось не всё. Нажмите «Сохранить» ещё раз.'; }
