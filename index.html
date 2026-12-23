@@ -112,6 +112,8 @@ em.l,#stats b em.l{color:#ff6b7d}
 <section>
 <h2>Новая сессия</h2>
 <label>Дата<input id="date" type="date"></label>
+<label>Импорт из PokerOK: итоги или история (.zip, .txt)<input id="file" type="file" accept=".zip,.txt" multiple></label>
+<div id="found"></div>
 <div id="rows"></div>
 <div class="g"><input id="newRoom" placeholder="Другой рум" aria-label="Название рума"><button id="addRoom" style="margin:0">Добавить рум</button></div>
 <button id="add">Сохранить сессию</button>
@@ -296,6 +298,69 @@ const signed = t => {
   return n ? `<em class="${n > 0 ? 'w' : 'l'}">${t}</em>` : t;
 };
 const paint = html => html.replace(/(результат|ROI):? ([−-]?\$?\d+(\.\d+)?%?)/g, m => { const i = m.lastIndexOf(' '); return m.slice(0, i + 1) + signed(m.slice(i + 1)); });
+
+async function readFile(file) {
+  if (!/\.zip$/i.test(file.name)) return [await file.text()];
+  const buf = await file.arrayBuffer(), v = new DataView(buf), texts = [];
+  let e = buf.byteLength - 22;
+  while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('zip');
+  let p = v.getUint32(e + 16, true);
+  for (let i = v.getUint16(e + 10, true); i > 0; i--) {
+    const method = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), at = v.getUint32(p + 42, true);
+    const start = at + 30 + v.getUint16(at + 26, true) + v.getUint16(at + 28, true);
+    let part = new Blob([buf.slice(start, start + size)]);
+    if (method === 8) part = await new Response(part.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
+    texts.push(await part.text());
+    p += 46 + v.getUint16(p + 28, true) + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+  }
+  return texts;
+}
+
+async function importFiles(files) {
+  try {
+    const found = new Map(), num = t => parseFloat(t.replace(/,/g, ''));
+    for (const file of files) for (const text of await readFile(file)) {
+      if (/Buy-in:/.test(text) && /You finished the tournament in/.test(text)) {
+        const id = (text.match(/Tournament #(\d+), (.+?), (?:Hold'em|Omaha|PLO)/) || [])[1];
+        if (!id) continue;
+        const name = text.match(/Tournament #\d+, (.+?), (?:Hold'em|Omaha|PLO)/)[1];
+        const buy = sum((text.match(/Buy-in: (.*)/)[1].match(/\d+(?:\.\d+)?/g) || []), x => +x);
+        const re = +((text.match(/made (\d+) re-entr/) || [])[1] || 0);
+        const prize = num((text.match(/received a total of \$([\d,.]+?)\.?\s*$/m) || text.match(/received a total of \$([\d,]+(?:\.\d+)?)/) || [0, '0'])[1]);
+        const when = ((text.match(/Tournament started (\d{4}\/\d\d\/\d\d \d\d:\d\d)/) || [''])[0].replace('Tournament started ', '')).replaceAll('/', '-');
+        found.set(id, {id, name, when, buy, entries: 1 + re, prize, place: (text.match(/finished the tournament in (\d+)/) || [])[1], summary: true});
+        continue;
+      }
+      for (const m of text.matchAll(/Tournament #(\d+), (.+?) (?:Hold'em|Omaha|PLO).*? - (\d{4}\/\d\d\/\d\d) (\d\d:\d\d)/g)) {
+        const [, id, name, day, time] = m, when = day.replaceAll('/', '-') + ' ' + time;
+        const buy = name.match(/\$(\d+(?:\.\d+)?)(?![\d.KM])/), old = found.get(id);
+        if (old && old.summary) continue;
+        if (!old || when < old.when) found.set(id, {id, name, when, buy: buy ? +buy[1] : 0, entries: 1, prize: 0});
+      }
+    }
+    if (!found.size) { $('found').textContent = 'Турниров не найдено. Нужны файлы истории или итогов турниров из PokerOK.'; return; }
+    let done = [];
+    try { done = JSON.parse(localStorage.getItem('imported') || '[]'); } catch (e) {}
+    const fresh = [...found.values()].filter(t => !done.includes(t.id)).sort((a, b) => a.when.localeCompare(b.when));
+    if (!fresh.length) { $('found').textContent = 'Эти турниры уже добавлены.'; return; }
+    const cost = sum(fresh, t => t.buy * t.entries), prizes = sum(fresh, t => t.prize), entries = sum(fresh, t => t.entries);
+    const full = fresh.every(t => t.summary);
+    const box = document.querySelector('fieldset[data-name="PokerOK"]'), f = n => box.querySelector(`[data-f="${n}"]`);
+    f('n').value = +f('n').value + entries;
+    f('in').value = Math.round((+f('in').value + cost) * 100) / 100;
+    if (full) f('itm').value = +f('itm').value + fresh.filter(t => t.prize > 0).length;
+    $('date').value = fresh[0].when.slice(0, 10);
+    let note = 'Остаток впишите вручную из кабинета рума.';
+    const base = f('end').value !== '' ? +f('end').value : f('was').value !== '' ? +f('was').value : data.some(r => roomOf(r) === 'PokerOK') ? roomBal('PokerOK') : null;
+    if (full && base !== null) { f('end').value = Math.round((base - cost + prizes) * 100) / 100; note = 'Остаток посчитан: было минус бай-ины плюс призы. Сверьте с кабинетом рума и поправьте, если были депозиты или вывод.'; }
+    else if (full) note = 'Впишите «Было на счёте», и остаток посчитается по призам (или впишите его сами).';
+    saveDraft(); live(box);
+    try { localStorage.setItem('imported', JSON.stringify([...done, ...fresh.map(t => t.id)].slice(-2000))); } catch (e) {}
+    $('found').innerHTML = `<p>Добавлено входов: ${entries}, бай-ины ${money(cost)}` + (full ? `, призы ${money(prizes)}` : '') + `. ${note}` + (full ? '' : ' Призов в этих файлах нет: для них загрузите итоги турниров.') + '</p>' +
+      fresh.map(t => `<div class="row"><div>${esc(t.name)}<small>${esc(t.when)}${t.summary ? `, место ${esc(t.place)}${t.entries > 1 ? ', входов ' + t.entries : ''}` : ''}</small></div><div>${t.summary ? paint('результат ' + money(t.prize - t.buy * t.entries)) .replace('результат ', '') : money(t.buy)}</div></div>`).join('');
+  } catch (e) { $('found').textContent = 'Не получилось прочитать файл. Попробуйте распаковать архив и выбрать файлы .txt.'; }
+}
 
 function renderGoal() {
   const goal = +$('goal').value, now = sum(data, result);
@@ -508,6 +573,7 @@ $('period').onclick = e => {
   $('period').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
   render();
 };
+$('file').onchange = async e => { await importFiles([...e.target.files]); e.target.value = ''; };
 nav.onclick = e => { const b = e.target.closest('button'); if (b) show(b.dataset.tab); };
 show('home');
 load().then(loadIcons).then(loadGoal);
