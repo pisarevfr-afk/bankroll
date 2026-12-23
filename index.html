@@ -311,7 +311,7 @@ async function loadGoal() {
 
 function renderRooms() {
   const rooms = [...new Set(data.map(roomOf))];
-  const form = [...new Set(['PokerStars', 'GGPoker', ...rooms.filter(n => n !== 'Без рума'), ...extra])];
+  const form = [...new Set(['PokerOK', 'CoinPoker', 'AKs', 'RedStar', 'Pokerdom', 'PokerPlanets', ...rooms.filter(n => n !== 'Без рума'), ...extra])];
   const typed = {...draft};
   document.querySelectorAll('#rows input').forEach(i => typed[i.dataset.room + i.dataset.f] = i.value);
   $('rows').innerHTML = form.map(room => {
