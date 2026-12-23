@@ -109,6 +109,7 @@ em.l,#stats b em.l{color:#ff6b7d}
 textarea{width:100%;margin-top:10px;padding:10px;border-radius:12px;border:1px solid var(--line);background:#161134;color:var(--ink);font:13px system-ui}
 .note{color:var(--mut);font-size:13px}
 nav button{font-size:11px}
+#stats div:nth-child(even):last-child{grid-column:1/-1}
 </style>
 </head>
 <body>
@@ -151,10 +152,7 @@ nav button{font-size:11px}
 
 <section id="calBox"><h2>Календарь</h2><div class="seg"><button id="prev">Назад</button><button id="next">Вперёд</button></div><p id="month"></p><div id="cal"></div></section>
 <section id="tipsBox"><h2>Подсказки</h2><div id="tips"></div><button id="aiCopy">Скопировать данные для AI-анализа</button><textarea id="aiText" readonly hidden rows="8"></textarea><p id="aiHint"></p></section>
-<section id="evBox"><h2>Руки и олл-ин EV</h2><div id="evStats"></div>
-<p class="note">Считается в фишках, переведённых в BB уровня (EV по фишкам, без ICM): в долларах так посчитать нельзя. Учитываются олл-ины, где показаны карты всех участников, остальные раздачи пропускаются. Загружайте все файлы одного турнира за один раз. Олл-инов за стол обычно немного: разница между фактом и EV становится показательной на сотнях олл-инов, а на нескольких это просто удача.</p>
-<button id="evReset" hidden>Сбросить статистику рук</button></section>
-<section><h2>Показатели</h2><div id="facts"></div></section>
+<section><h2>Показатели</h2><div id="facts"></div><button id="evReset" hidden>Сбросить число рук</button></section>
 <section id="cardBox"><h2>Карточка для друзей</h2><button id="share">Сделать карточку последней сессии</button><img id="card" alt="Карточка сессии" hidden><p id="hint"></p></section>
 
 <section><h2>История сессий</h2><div id="list"></div></section>
@@ -221,7 +219,9 @@ function analyze() {
   const known = games.filter(r => r.itm != null), played = sum(known, count);
   const line = (k, v) => `<div class="row"><div>${k}</div><div>${/сессия/.test(k) ? signed(v) : k.startsWith('ABI') ? paint('результат ' + v).replace('результат ', '') : k.includes('просадка') && parseFloat(v.slice(1)) ? `<em class="l">${v}</em>` : v}</div></div>`;
   const ranges = [['ABI до $2', 0, 2], ['ABI $2–5', 2, 5], ['ABI $5–11', 5, 11], ['ABI $11–33', 11, 33], ['ABI от $33', 33, Infinity]];
-  $('facts').innerHTML = results.length ? [
+  const handsAll = handsIn('');
+  $('evReset').hidden = !handsAll;
+  $('facts').innerHTML = (handsAll ? line('Рук сыграно', handsAll) : '') + (results.length ? [
     line('Лучшая сессия', money(Math.max(...results))),
     line('Худшая сессия', money(Math.min(...results))),
     line('Плюсовых подряд, максимум', win),
@@ -232,7 +232,7 @@ function analyze() {
       const g = games.filter(r => count(r) && r.in / count(r) >= a && r.in / count(r) < b), spent = sum(g, r => r.in);
       return spent ? line(k, `${money(sum(g, result))}, ROI ${(sum(g, result) / spent * 100).toFixed(1)}%`) : '';
     })
-  ].join('') : 'Сохраните первую сессию.';
+  ].join('') : (handsAll ? '' : 'Сохраните первую сессию.'));
 }
 
 function drawCard() {
@@ -366,161 +366,42 @@ async function readFile(file) {
   return texts;
 }
 
-const EV = (() => {
-const RK = '23456789TJQKA';
-const parseCard = c => [RK.indexOf(c[0]), 'cdhs'.indexOf(c[1])];
-const parseCards = t => t.trim().split(/\s+/).map(parseCard);
-const numOf = t => parseFloat(t.replace(/,/g, ''));
-const strHigh = m => { for (let h = 12; h >= 4; h--) if (((m >> (h - 4)) & 31) === 31) return h; return (m & 0x100F) === 0x100F ? 3 : -1; };
-const enc = a => { let v = 0; for (let i = 0; i < 5; i++) v = v * 13 + (a[i] || 0); return v; };
-const B13 = 371293;
-function score7(cs) {
-  const cnt = new Array(13).fill(0), sm = [0, 0, 0, 0], sc = [0, 0, 0, 0];
-  let mask = 0;
-  for (const [r, s] of cs) { cnt[r]++; mask |= 1 << r; sm[s] |= 1 << r; sc[s]++; }
-  const fl = sc.findIndex(x => x >= 5);
-  if (fl >= 0) { const sf = strHigh(sm[fl]); if (sf >= 0) return 8 * B13 + sf; }
-  const quads = [], trips = [], pairs = [], singles = [];
-  for (let r = 12; r >= 0; r--) { const c = cnt[r]; if (c === 4) quads.push(r); else if (c === 3) trips.push(r); else if (c === 2) pairs.push(r); else if (c === 1) singles.push(r); }
-  const all = [...quads, ...trips, ...pairs, ...singles].sort((a, b) => b - a);
-  const top = (ex, n) => all.filter(r => !ex.includes(r)).slice(0, n);
-  if (quads.length) return 7 * B13 + enc([quads[0], ...top([quads[0]], 1)]);
-  if (trips.length && (trips.length > 1 || pairs.length)) return 6 * B13 + enc([trips[0], trips.length > 1 ? Math.max(trips[1], pairs.length ? pairs[0] : -1) : pairs[0]]);
-  if (fl >= 0) { const rs = []; for (let r = 12; r >= 0; r--) if ((sm[fl] >> r) & 1) rs.push(r); return 5 * B13 + enc(rs.slice(0, 5)); }
-  const st = strHigh(mask); if (st >= 0) return 4 * B13 + st;
-  if (trips.length) return 3 * B13 + enc([trips[0], ...top([trips[0]], 2)]);
-  if (pairs.length >= 2) return 2 * B13 + enc([pairs[0], pairs[1], ...top([pairs[0], pairs[1]], 1)]);
-  if (pairs.length) return B13 + enc([pairs[0], ...top([pairs[0]], 3)]);
-  return enc(singles.slice(0, 5));
-}
-function seeded(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-
-function parseHand(text) {
-  const L = text.split('\n');
-  const m = L[0].match(/^Poker Hand #(\w+): Tournament #(\d+).*?Level\d+\((\d+)\/(\d+)(?:\(\d+\))?\) - (\d{4})\/(\d\d)\/(\d\d)/);
-  if (!m) return null;
-  const hd = {id: m[1], tid: m[2], date: `${m[5]}-${m[6]}-${m[7]}`, bb: +m[4], stack: {}, contrib: {}, folded: new Set(), hole: {}, board: [], collected: {}, lastBet: -1, allin: false};
-  let street = 0, commit = {}, summary = false, x;
-  const add = (p, n) => { hd.contrib[p] = (hd.contrib[p] || 0) + n; };
-  for (const raw of L) {
-    const line = raw.trim();
-    if (line.startsWith('*** SUMMARY')) { summary = true; continue; }
-    if (summary) { if ((x = line.match(/^Seat \d+: (\S+)(?: \(.*?\))? showed \[([^\]]+)\]/)) && !hd.hole[x[1]]) hd.hole[x[1]] = parseCards(x[2]); continue; }
-    if (line.includes('is all-in')) hd.allin = true;
-    if ((x = line.match(/^Seat \d+: (\S+) \(([\d,]+) in chips\)/))) { hd.stack[x[1]] = numOf(x[2]); continue; }
-    if ((x = line.match(/^Dealt to (\S+) \[([^\]]+)\]/))) { hd.hole[x[1]] = parseCards(x[2]); continue; }
-    if ((x = line.match(/^\*\*\* (FLOP|TURN|RIVER) \*\*\* \[([^\]]*)\](?: \[([^\]]*)\])?/))) {
-      street = {FLOP: 1, TURN: 2, RIVER: 3}[x[1]]; commit = {};
-      const cs = parseCards(x[3] || x[2]); hd.board = street === 1 ? cs : hd.board.concat(cs); continue;
+const HANDS = {
+  count(texts) {
+    const seen = new Set(), res = new Map();
+    for (const t of texts) for (const h of t.split(/\n(?=Poker Hand #)/)) {
+      const m = h.match(/^Poker Hand #(\w+): Tournament #(\d+).*? - (\d{4})\/(\d\d)\/(\d\d) /);
+      if (!m || seen.has(m[1]) || !/^Dealt to Hero \[/m.test(h)) continue;
+      seen.add(m[1]);
+      const date = `${m[3]}-${m[4]}-${m[5]}`, r = res.get(m[2]) || {date, hands: 0};
+      r.hands++; if (date < r.date) r.date = date;
+      res.set(m[2], r);
     }
-    if ((x = line.match(/^(\S+): posts (.+?) ([\d,]+)/))) { const n = numOf(x[3]); add(x[1], n); if (!/ante/.test(x[2])) commit[x[1]] = (commit[x[1]] || 0) + n; continue; }
-    if ((x = line.match(/^(\S+): (?:bets|calls) ([\d,]+)/))) { const n = numOf(x[2]); add(x[1], n); commit[x[1]] = (commit[x[1]] || 0) + n; hd.lastBet = street; continue; }
-    if ((x = line.match(/^(\S+): raises [\d,]+ to ([\d,]+)/))) { const to = numOf(x[2]); add(x[1], to - (commit[x[1]] || 0)); commit[x[1]] = to; hd.lastBet = street; continue; }
-    if ((x = line.match(/^(\S+): folds/))) { hd.folded.add(x[1]); continue; }
-    if ((x = line.match(/^(\S+): shows \[([^\]]+)\]/))) { hd.hole[x[1]] = parseCards(x[2]); continue; }
-    if ((x = line.match(/^Uncalled bet \(([\d,]+)\) returned to (\S+)/))) { add(x[2], -numOf(x[1])); continue; }
-    if ((x = line.match(/^(\S+) collected ([\d,]+) from pot/))) { hd.collected[x[1]] = (hd.collected[x[1]] || 0) + numOf(x[2]); }
+    return res;
   }
-  return hd;
-}
-
-function allInEV(hd) {
-  if (!hd.allin || !hd.hole.Hero || hd.folded.has('Hero') || hd.lastBet < 0) return null;
-  const alive = Object.keys(hd.stack).filter(p => !hd.folded.has(p));
-  if (alive.length < 2 || !alive.includes('Hero')) return null;
-  if (alive.filter(p => hd.stack[p] - (hd.contrib[p] || 0) > 0).length > 1) return null;
-  const nb = [0, 3, 4, 5][hd.lastBet];
-  if (nb >= 5 || hd.board.length < nb) return null;
-  const board = hd.board.slice(0, nb), c = hd.contrib, everyone = Object.keys(c);
-  const levels = [...new Set(alive.map(p => c[p] || 0))].sort((a, b) => a - b);
-  const layers = []; let lo = 0;
-  levels.forEach((L, i) => {
-    const hi = i === levels.length - 1 ? Infinity : L;
-    layers.push({amount: everyone.reduce((s, p) => s + Math.min(c[p], hi) - Math.min(c[p], lo), 0), elig: alive.filter(p => (c[p] || 0) >= L)});
-    lo = L;
-  });
-  const contested = layers.filter(l => l.elig.length > 1), need = new Set();
-  contested.forEach(l => l.elig.forEach(p => need.add(p)));
-  for (const p of need) if (!hd.hole[p]) return null;
-  if (!contested.length) return null;
-  const solo = layers.filter(l => l.elig.length === 1 && l.elig[0] === 'Hero').reduce((s, l) => s + l.amount, 0);
-  const used = new Set(), key = ([r, s]) => r * 4 + s;
-  board.forEach(x => used.add(key(x))); need.forEach(p => hd.hole[p].forEach(x => used.add(key(x))));
-  const deck = []; for (let i = 0; i < 52; i++) if (!used.has(i)) deck.push([i >> 2, i & 3]);
-  const k = 5 - board.length;
-  let total = 0, runs = 0;
-  const run = ext => {
-    const full = board.concat(ext), sc = {};
-    need.forEach(p => { sc[p] = score7(hd.hole[p].concat(full)); });
-    let share = 0;
-    for (const l of contested) {
-      if (!l.elig.includes('Hero')) continue;
-      let best = -1; l.elig.forEach(p => { if (sc[p] > best) best = sc[p]; });
-      const w = l.elig.filter(p => sc[p] === best);
-      if (w.includes('Hero')) share += l.amount / w.length;
-    }
-    total += share; runs++;
-  };
-  if (k === 1) deck.forEach(a => run([a]));
-  else if (k === 2) { for (let i = 0; i < deck.length; i++) for (let j = i + 1; j < deck.length; j++) run([deck[i], deck[j]]); }
-  else {
-    const rnd = seeded(parseInt(hd.id.replace(/\D/g, '').slice(-9) || '1', 10)), d = deck.slice();
-    for (let t = 0; t < 20000; t++) {
-      for (let i = 0; i < k; i++) { const j = i + Math.floor(rnd() * (d.length - i)); [d[i], d[j]] = [d[j], d[i]]; }
-      run(d.slice(0, k));
-    }
-  }
-  const mine = c.Hero || 0, ev = total / runs + solo - mine, net = (hd.collected.Hero || 0) - mine;
-  return {net: net / hd.bb, ev: ev / hd.bb, netChips: net, evChips: ev};
-}
-
-function handStats(texts) {
-  const seen = new Set(), res = new Map(), list = [];
-  for (const t of texts) for (const h of t.split(/\n(?=Poker Hand #)/)) {
-    const hd = parseHand(h);
-    if (!hd || seen.has(hd.id)) continue;
-    seen.add(hd.id);
-    if (!hd.hole.Hero) continue;
-    let r = res.get(hd.tid); if (!r) res.set(hd.tid, r = {date: hd.date, hands: 0, n: 0, net: 0, ev: 0});
-    r.hands++; if (hd.date < r.date) r.date = hd.date;
-    list.push([r, hd]);
-  }
-  return {res, list};
-}
-
-
-return {handStats, allInEV};
-})();
+};
 
 const handBuckets = {};
-const bbs = x => { const t = (x > 0 ? '+' : x < 0 ? '−' : '') + Math.abs(x).toFixed(1); return x ? `<em class="${x > 0 ? 'w' : 'l'}">${t}</em>` : t; };
-const sleep = () => new Promise(f => setTimeout(f));
 const store = (k, v) => cloud ? call('setItem', k, v) : Promise.resolve(localStorage.setItem(k, v));
+const handsIn = from => Object.entries(handBuckets).filter(([d]) => d >= from).reduce((t, [, a]) => t + sum(a, e => e[1]), 0);
 
 async function importHands(texts) {
-  const {res, list} = EV.handStats(texts);
+  const res = HANDS.count(texts);
   if (!res.size) return '';
-  let i = 0;
-  for (const [r, hd] of list) {
-    const a = EV.allInEV(hd);
-    if (a) { r.n++; r.net += a.net; r.ev += a.ev; $('found').textContent = `Считаю EV олл-инов… (рука ${i + 1} из ${list.length})`; await sleep(); }
-    else if (++i % 300 === 0) await sleep();
-    if (a) i++;
-  }
   const changed = new Set(), fresh = [];
   for (const [tid, r] of res) {
-    const arr = handBuckets[r.date] || (handBuckets[r.date] = []), id = (+tid).toString(36), at = arr.findIndex(e => e[0] === id);
-    if (at >= 0 && arr[at][1] >= r.hands) continue;
-    const entry = [id, r.hands, r.n, Math.round(r.net * 10), Math.round(r.ev * 10)];
-    if (at >= 0) arr[at] = entry; else arr.push(entry);
+    const id = (+tid).toString(36), old = Object.entries(handBuckets).find(([, a]) => a.some(e => e[0] === id));
+    const prev = old && old[1].find(e => e[0] === id);
+    if (prev && prev[1] >= r.hands) continue;
+    if (old) { handBuckets[old[0]] = old[1].filter(e => e[0] !== id); changed.add(old[0]); }
+    (handBuckets[r.date] = handBuckets[r.date] || []).push([id, r.hands]);
     changed.add(r.date); fresh.push(r);
   }
   try { for (const d of changed) await store('hs_' + d, JSON.stringify(handBuckets[d])); }
-  catch (e) { return '<p>Не удалось сохранить статистику рук. Попробуйте ещё раз.</p>'; }
-  renderEV();
+  catch (e) { return '<p>Не удалось сохранить число рук. Попробуйте ещё раз.</p>'; }
+  render();
   if (!fresh.length) return '<p>Руки этих турниров уже учтены.</p>';
-  const h = sum(fresh, r => r.hands), n = sum(fresh, r => r.n), net = sum(fresh, r => r.net), ev = sum(fresh, r => r.ev);
-  return `<p>Руки: учтено ${h} из ${fresh.length} турниров. Олл-инов с показом карт: ${n}. ` + (n ? `Фактически ${bbs(net)} BB, по EV ${bbs(ev)} BB, разница ${bbs(net - ev)} BB (это удача). Подробно на вкладке «Анализ».` : 'Олл-инов с показом карт не было.') + '</p>';
+  return `<p>Руки: учтено ${sum(fresh, r => r.hands)} из ${fresh.length} турниров.</p>`;
 }
 
 async function loadHands() {
@@ -532,16 +413,7 @@ async function loadHands() {
     } else pairs = Object.keys(localStorage).filter(k => k.startsWith('hs_')).map(k => [k, localStorage.getItem(k)]);
     pairs.forEach(([k, v]) => { try { handBuckets[k.slice(3)] = JSON.parse(v); } catch (e) {} });
   } catch (e) {}
-  renderEV();
-}
-
-function renderEV() {
-  const all = Object.values(handBuckets).flat();
-  if (!all.length) { $('evStats').textContent = 'Загрузите историю рук PokerOK на вкладке «Сессия»: здесь появятся число рук и EV олл-инов.'; $('evReset').hidden = true; return; }
-  const hands = sum(all, e => e[1]), n = sum(all, e => e[2]), net = sum(all, e => e[3]) / 10, ev = sum(all, e => e[4]) / 10;
-  const line = (k, v) => `<div class="row"><div>${k}</div><div>${v}</div></div>`;
-  $('evStats').innerHTML = line('Рук сыграно', hands) + line('Олл-инов с показом карт', n) + line('Факт в олл-инах, BB', bbs(net)) + line('EV в олл-инах, BB', bbs(ev)) + line('Разница (удача), BB', bbs(net - ev)) + (hands ? line('Разница на 100 рук, BB', bbs((net - ev) / hands * 100)) : '');
-  $('evReset').hidden = false;
+  render();
 }
 
 async function importFiles(files) {
@@ -693,7 +565,8 @@ function render() {
     ['ROI', spent ? (profit / spent * 100).toFixed(1) + '%' : '—'],
     ['ABI', abi(spent, sum(recent, count))],
     ['Бай-ины', money(spent)],
-    ['Турниров', sum(recent, count)]
+    ['Турниров', sum(recent, count)],
+    ['Рук', handsIn(from) || '—']
   ].map(([k, v]) => `<div><label>${k}</label><b>${k === 'Прибыль' || k === 'ROI' ? signed(v) : v}</b></div>`).join('');
 
   let t = 0;
@@ -807,7 +680,7 @@ const svgIcon = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
 nav.innerHTML = [['home','M3 11l9-8 9 8M5 10v10h14V10','Главная'],['add','M12 5v14M5 12h14','Сессия'],['rooms','M4 5h16v14H4zM4 10h16','Румы'],['stat','M4 20V10M10 20V4M16 20v-7M22 20H2','Анализ'],['hist','M12 7v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18','История']].map(([k, d, t]) => [k, svgIcon(d), t]).map(([k, i, t]) => `<button data-tab="${k}"><span>${i}</span>${t}</button>`).join('');
 document.body.append(nav);
 function show(tab) {
-  const groups = {home: ['.top', 'header', '#goal', '#period', '#stats', '#chart'], add: ['#timer', '#rows', '#rep'], rooms: ['#byRoom', '#need'], stat: ['#tips', '#evBox', '#cal', '#facts'], hist: ['#card', '#list']};
+  const groups = {home: ['.top', 'header', '#goal', '#period', '#stats', '#chart'], add: ['#timer', '#rows', '#rep'], rooms: ['#byRoom', '#need'], stat: ['#tips', '#cal', '#facts'], hist: ['#card', '#list']};
   for (const [k, list] of Object.entries(groups)) list.forEach(q => {
     const el = document.querySelector(q);
     (el.closest('section') || el).classList.toggle('off', k !== tab);
@@ -855,9 +728,9 @@ $('evReset').onclick = async () => {
   const go = async yes => {
     if (!yes) return;
     try { for (const d of Object.keys(handBuckets)) { if (cloud) await call('removeItem', 'hs_' + d); else localStorage.removeItem('hs_' + d); delete handBuckets[d]; } } catch (e) {}
-    renderEV();
+    render();
   };
-  cloud ? tg.showConfirm('Сбросить статистику рук?', go) : go(confirm('Сбросить статистику рук?'));
+  cloud ? tg.showConfirm('Сбросить число рук?', go) : go(confirm('Сбросить число рук?'));
 };
 $('file').onchange = async e => { await importFiles([...e.target.files]); e.target.value = ''; };
 nav.onclick = e => { const b = e.target.closest('button'); if (b) show(b.dataset.tab); };
