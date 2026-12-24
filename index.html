@@ -110,6 +110,11 @@ textarea{width:100%;margin-top:10px;padding:10px;border-radius:12px;border:1px s
 .note{color:var(--mut);font-size:13px}
 nav button{font-size:11px}
 #stats div:nth-child(even):last-child{grid-column:1/-1}
+details{margin-top:8px}
+summary{cursor:pointer;color:var(--mut);font-size:13px}
+[data-rbset]{color:var(--gold);text-decoration:underline;cursor:pointer}
+#segOut h3{color:var(--gold);font-size:12px;letter-spacing:.04em;margin:14px 0 6px}
+select{width:100%;font:inherit;padding:11px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);margin-top:4px}
 </style>
 </head>
 <body>
@@ -144,12 +149,31 @@ nav button{font-size:11px}
 
 <section id="repBox" hidden><h2>Отчёт за сессию</h2><div id="rep"></div><button id="copy">Скопировать отчёт</button></section>
 
+<section id="calcBox"><h2>Дисперсия и риск банкролла</h2>
+<p class="note">Модель приближённая: результат каждого турнира считается случайным с заданным средним (ROI) и разбросом. На деле чаще бывают мелкие проигрыши и редкие крупные призы, а не ровное распределение, поэтому воспринимайте цифры как ориентир, а не прогноз.</p>
+<div class="g">
+<label>ROI, %<input id="cRoi" type="number" step="any"></label>
+<label>ABI, $<input id="cAbi" type="number" step="any" min="0"></label>
+<label>Турниров<input id="cN" type="number" step="1" min="1" value="500"></label>
+<label>Банкролл сейчас, $<input id="cBank" type="number" step="any" min="0"></label>
+</div>
+<label>Разброс результатов<select id="cVar">
+<option value="4">Низкий (малое поле, хайпер)</option>
+<option value="7" selected>Средний (обычный МТТ)</option>
+<option value="10">Высокий (крупные поля, KO)</option>
+</select></label>
+<button id="cRun">Посчитать</button>
+<div id="cOut"></div>
+<svg id="cChart" viewBox="0 0 300 120" preserveAspectRatio="none" hidden></svg>
+</section>
+
 <section><h2>Правило банкролла</h2>
 <label>Держать бай-инов на банкролл<input id="need" type="number" inputmode="numeric" min="1" value="100"></label>
 <p id="verdict"></p></section>
 
 <section><h2>По румам</h2><div id="byRoom"></div></section>
 
+<section id="segBox"><h2>Сегменты (по загруженным турнирам PokerOK)</h2><div id="segOut"></div></section>
 <section id="calBox"><h2>Календарь</h2><div class="seg"><button id="prev">Назад</button><button id="next">Вперёд</button></div><p id="month"></p><div id="cal"></div></section>
 <section id="tipsBox"><h2>Подсказки</h2><div id="tips"></div><button id="aiCopy">Скопировать данные для AI-анализа</button><textarea id="aiText" readonly hidden rows="8"></textarea><p id="aiHint"></p></section>
 <section><h2>Показатели</h2><div id="facts"></div><button id="evReset" hidden>Сбросить число рук</button></section>
@@ -179,11 +203,12 @@ async function load() {
 }
 
 const isGame = r => r.type === 'cash' || r.type === 'mtt';
-const result = r => isGame(r) ? r.out - r.in : r.type === 'dep' ? r.in : -r.in;
+const result = r => isGame(r) ? r.out - r.in : r.type === 'dep' || r.type === 'rake' ? r.in : -r.in;
+const sumType = (a, t) => sum(a.filter(x => x.type === t), x => x.in);
 const money = n => (n < 0 ? '−$' : '$') + Math.abs(n).toFixed(2);
 const sum = (a, f) => a.reduce((s, r) => s + f(r), 0);
 const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
-const names = {cash:'Кэш', mtt:'Турнир', dep:'Депозит', wd:'Вывод'};
+const names = {cash:'Кэш', mtt:'Турнир', dep:'Депозит', wd:'Вывод', rake:'Рейкбек', fee:'Расходы'};
 const bank = () => sum(data, result);
 
 function check() {
@@ -221,7 +246,9 @@ function analyze() {
   const ranges = [['ABI до $2', 0, 2], ['ABI $2–5', 2, 5], ['ABI $5–11', 5, 11], ['ABI $11–33', 11, 33], ['ABI от $33', 33, Infinity]];
   const handsAll = handsIn('');
   $('evReset').hidden = !handsAll;
-  $('facts').innerHTML = (handsAll ? line('Рук сыграно', handsAll) : '') + (results.length ? [
+  const rakeAll = sumType(data, 'rake'), feeAll = sumType(data, 'fee');
+  const rakeBlock = (rakeAll || feeAll) ? line('Рейкбек получено', money(rakeAll)) + (feeAll ? line('Расходы', money(feeAll)) : '') + line('Чистыми с учётом рейкбека и расходов', signed(money(sum(games, result) + rakeAll - feeAll))) : '';
+  $('facts').innerHTML = (handsAll ? line('Рук сыграно', handsAll) : '') + rakeBlock + (results.length ? [
     line('Лучшая сессия', money(Math.max(...results))),
     line('Худшая сессия', money(Math.min(...results))),
     line('Плюсовых подряд, максимум', win),
@@ -267,6 +294,7 @@ const extra = [];
 const roomBal = n => Math.round(sum(data.filter(r => roomOf(r) === n), result) * 100) / 100;
 
 const icons = {};
+const rbPct = {};
 const iconKey = n => 'i_' + [...n].reduce((h, c) => (h * 31 + c.codePointAt(0)) >>> 0, 7);
 const slug = n => n.toLowerCase().replace(/[^a-z0-9]/g, '') || 'room';
 const iconCache = {};
@@ -290,6 +318,16 @@ document.addEventListener('load', e => {
   const i = e.target;
   if (i.tagName === 'IMG' && i.dataset.room && !i.src.startsWith('data:')) iconCache[i.dataset.room] = i.getAttribute('src');
 }, true);
+
+async function loadRbPct() {
+  try {
+    let pairs = [];
+    if (cloud) { const keys = (await call('getKeys')).filter(k => k.startsWith('rb_')); if (keys.length) pairs = Object.entries(await call('getItems', keys)); }
+    else pairs = Object.keys(localStorage).filter(k => k.startsWith('rb_')).map(k => [k, localStorage.getItem(k)]);
+    pairs.forEach(([k, v]) => { rbPct[k.slice(3)] = +v; });
+  } catch (e) {}
+  renderRooms();
+}
 
 async function loadIcons() {
   try {
@@ -382,6 +420,70 @@ const HANDS = {
 };
 
 const handBuckets = {};
+const tourneyLog = {};
+const tFormat = name => {
+  const tags = [];
+  if (/bounty|knockout|\bko\b/i.test(name)) tags.push('KO');
+  if (/hyper/i.test(name)) tags.push('Hyper'); else if (/turbo/i.test(name)) tags.push('Turbo');
+  if (/freeroll/i.test(name)) tags.push('Freeroll');
+  return tags.length ? tags.join('+') : 'Обычный';
+};
+function allTourneys() {
+  return Object.values(tourneyLog).flat().map(([id, room, hour, buyc, entries, prizec, fmt]) =>
+    ({id, room, hour, buy: buyc / 100, entries, prize: prizec / 100, fmt, result: prizec / 100 - buyc / 100 * entries}));
+}
+async function importTourneys(fresh) {
+  const withData = fresh.filter(t => t.summary && t.buy > 0);
+  if (!withData.length) return;
+  const changed = new Set();
+  for (const t of withData) {
+    const date = t.when.slice(0, 10), hour = +t.when.slice(11, 13) || 0;
+    const arr = tourneyLog[date] = tourneyLog[date] || [];
+    const id = (+t.id).toString(36);
+    const entry = [id, 'PokerOK', hour, Math.round(t.buy * 100), t.entries, Math.round(t.prize * 100), tFormat(t.name)];
+    const i = arr.findIndex(e => e[0] === id);
+    if (i >= 0) arr[i] = entry; else arr.push(entry);
+    changed.add(date);
+  }
+  try { for (const d of changed) await store('tl_' + d, JSON.stringify(tourneyLog[d])); } catch (e) {}
+  renderSegments();
+}
+async function loadTourneys() {
+  try {
+    let pairs = [];
+    if (cloud) { const keys = (await call('getKeys')).filter(k => k.startsWith('tl_')); for (let i = 0; i < keys.length; i += 100) pairs.push(...Object.entries(await call('getItems', keys.slice(i, i + 100)))); }
+    else pairs = Object.keys(localStorage).filter(k => k.startsWith('tl_')).map(k => [k, localStorage.getItem(k)]);
+    pairs.forEach(([k, v]) => { try { tourneyLog[k.slice(3)] = JSON.parse(v); } catch (e) {} });
+  } catch (e) {}
+  renderSegments();
+}
+function renderSegments() {
+  const box = $('segOut');
+  if (!box) return;
+  const all = allTourneys();
+  if (all.length < 5) { box.textContent = `Мало данных для сегментов (сейчас ${all.length} турниров). Загрузите итоги турниров PokerOK на вкладке «Сессия».`; return; }
+  const spentAll = sum(all, t => t.buy * t.entries), overallRoi = spentAll ? sum(all, t => t.result) / spentAll * 100 : 0;
+  const buyBucket = t => t.buy < 2 ? 0 : t.buy < 5 ? 1 : t.buy < 11 ? 2 : t.buy < 33 ? 3 : 4;
+  const buyLabels = ['до $2', '$2–5', '$5–11', '$11–33', 'от $33'];
+  const hourBucket = t => t.hour < 6 ? 0 : t.hour < 12 ? 1 : t.hour < 18 ? 2 : 3;
+  const hourLabels = ['ночь (0–6)', 'утро (6–12)', 'день (12–18)', 'вечер (18–24)'];
+  const group = (keyFn, labelFn) => {
+    const m = new Map();
+    all.forEach(t => { const k = keyFn(t), g = m.get(k) || {n: 0, spent: 0, res: 0}; g.n++; g.spent += t.buy * t.entries; g.res += t.result; m.set(k, g); });
+    return [...m].map(([k, g]) => ({label: labelFn(k), n: g.n, roi: g.spent ? g.res / g.spent * 100 : null, profit: g.res}))
+      .sort((a, b) => (b.roi ?? -999) - (a.roi ?? -999));
+  };
+  const sections = [
+    ['По бай-ину', group(buyBucket, i => buyLabels[i])],
+    ['По времени начала', group(hourBucket, i => hourLabels[i])],
+    ['По формату', group(t => t.fmt, k => k)]
+  ];
+  const row = s => `<div class="row"><div>${esc(s.label)}<small>турниров: ${s.n}${s.n < 10 ? ' (мало данных)' : ''}</small></div><div>${s.roi != null ? signed(s.roi.toFixed(1) + '%') : '—'}<small>${money(s.profit)}</small></div></div>`;
+  box.innerHTML = `<p class="note">Общий ROI по загруженным турнирам: ${overallRoi.toFixed(1)}% (${all.length} турниров). Ниже — сегменты с заметным отличием. На выборке меньше 10 турниров разница может быть случайной.</p>` +
+    sections.map(([title, rows]) => `<h3>${esc(title)}</h3>` + rows.map(row).join('')).join('');
+}
+
+
 const store = (k, v) => cloud ? call('setItem', k, v) : Promise.resolve(localStorage.setItem(k, v));
 const handsIn = from => Object.entries(handBuckets).filter(([d]) => d >= from).reduce((t, [, a]) => t + sum(a, e => e[1]), 0);
 
@@ -460,9 +562,69 @@ async function importFiles(files) {
     else if (full) note = 'Впишите «Было на счёте», и остаток посчитается по призам (или впишите его сами).';
     saveDraft(); live(box);
     pending.push(...fresh.map(t => t.id)); keepPending();
+    await importTourneys(fresh);
     $('found').innerHTML = handNote + `<p>Добавлено входов: ${entries}, бай-ины ${money(cost)}` + (full ? `, призы ${money(prizes)}` : '') + `. ${note}` + (full ? '' : ' Призов в этих файлах нет: для них загрузите итоги турниров.') + '</p>' +
       fresh.map(t => `<div class="row"><div>${esc(t.name)}<small>${esc(t.when)}${t.summary ? `, место ${esc(t.place)}${t.entries > 1 ? ', входов ' + t.entries : ''}` : ''}</small></div><div>${t.summary ? paint('результат ' + money(t.prize - t.buy * t.entries)) .replace('результат ', '') : money(t.buy)}</div></div>`).join('');
   } catch (e) { $('found').textContent = 'Не получилось прочитать файл. Попробуйте распаковать архив и выбрать файлы .txt.'; }
+}
+
+function gaussian() {
+  let u = 0, v = 0;
+  while (!u) u = Math.random(); while (!v) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+function runVariance(roiPct, abiV, n, bankroll, sdMult) {
+  n = Math.max(1, Math.min(20000, Math.round(n)));
+  const runs = n > 3000 ? 600 : n > 800 ? 1200 : 2500;
+  const mean = roiPct / 100 * abiV, sd = sdMult * abiV;
+  const checks = 20, idx = Array.from({length: checks}, (_, k) => Math.max(0, Math.round((k + 1) * n / checks) - 1));
+  const snaps = idx.map(() => []), finals = [];
+  let ruin = 0;
+  for (let r = 0; r < runs; r++) {
+    let total = 0, busted = false, ci = 0;
+    for (let i = 0; i < n; i++) {
+      total += mean + sd * gaussian();
+      if (!busted && bankroll + total < abiV) busted = true;
+      while (ci < checks && i === idx[ci]) { snaps[ci].push(total); ci++; }
+    }
+    if (busted) ruin++;
+    finals.push(total);
+  }
+  finals.sort((a, b) => a - b);
+  const pctOf = (arr, p) => arr[Math.min(arr.length - 1, Math.max(0, Math.floor(p * arr.length)))];
+  const path = snaps.map(arr => { arr.sort((a, b) => a - b); return [0.05, 0.25, 0.5, 0.75, 0.95].map(p => pctOf(arr, p)); });
+  return {p5: pctOf(finals, 0.05), p25: pctOf(finals, 0.25), p50: pctOf(finals, 0.5), p75: pctOf(finals, 0.75), p95: pctOf(finals, 0.95), ruin: ruin / runs * 100, path};
+}
+const calcAuto = {cRoi: '', cAbi: '', cBank: ''};
+function calcDefaults() {
+  const g = data.filter(isGame), spent = sum(g, r => r.in), n = sum(g, count), p = sum(g, result);
+  const next = {cRoi: spent ? (p / spent * 100).toFixed(1) : '5', cAbi: n ? (spent / n).toFixed(2) : '10', cBank: Math.max(0, bank()).toFixed(2)};
+  for (const id of Object.keys(next)) {
+    if (calcAuto[id] !== null && (($(id).value === '') || $(id).value === calcAuto[id])) { $(id).value = next[id]; calcAuto[id] = next[id]; }
+  }
+}
+document.addEventListener('input', e => { if (e.target.id in calcAuto) calcAuto[e.target.id] = null; });
+function renderCalc() {
+  const roi = +$('cRoi').value, abiV = +$('cAbi').value, n = +$('cN').value, bankV = +$('cBank').value, sdMult = +$('cVar').value;
+  if (!(abiV > 0) || !(n > 0)) { $('cOut').textContent = 'Укажите ABI больше 0 и число турниров.'; $('cChart').hidden = true; return; }
+  $('cOut').textContent = 'Считаю…'; $('cChart').hidden = true;
+  setTimeout(() => {
+    const r = runVariance(roi, abiV, n, bankV, sdMult);
+    const line = (k, v) => `<div class="row"><div>${k}</div><div>${v}</div></div>`;
+    const scenarios = [1, 0.75, 0.5].map(mult => ({abi: abiV * mult, ruin: runVariance(roi, abiV * mult, n, bankV, sdMult).ruin}));
+    $('cOut').innerHTML = `<p class="note">За ${n} турниров при ABI ${money(abiV)} и ROI ${roi}% (без гарантий, возможный разброс):</p>` +
+      [['Худшие 5% случаев', r.p5], ['Худшие 25%', r.p25], ['Медиана', r.p50], ['Лучшие 25%', r.p75], ['Лучшие 5%', r.p95]].map(([k, v]) => line(k, signed(money(v)))).join('') +
+      `<p class="note">Риск «разорения» (банкролл падает ниже одного бай-ина хотя бы раз за эти ${n} турниров) при банкролле ${money(bankV)}: <strong class="${r.ruin > 10 ? 'l' : ''}">${r.ruin.toFixed(1)}%</strong>.</p>` +
+      `<h3>Если снизить ABI</h3>` + scenarios.map(s => line(`ABI ${money(s.abi)}`, (s.ruin > 10 ? '<em class="l">' : '') + s.ruin.toFixed(1) + '% риска' + (s.ruin > 10 ? '</em>' : ''))).join('') +
+      (scenarios[0].ruin > 10 ? `<p class="note">Риск выше 10% многие считают высоким. Стоит рассмотреть меньший ABI или больший банкролл, прежде чем играть этот лимит на такой дистанции.</p>` : '');
+    const w = 300, h = 120, flat = r.path.flat().concat([0]);
+    const min = Math.min(...flat), max = Math.max(...flat), range = (max - min) || 1;
+    const x = i => i / (r.path.length - 1 || 1) * w, y = v => h - 10 - (v - min) / range * (h - 20);
+    const band = (lo, hi) => `M${r.path.map((p, i) => `${x(i)},${y(p[lo])}`).join('L')}L${r.path.slice().reverse().map((p, i) => `${x(r.path.length - 1 - i)},${y(p[hi])}`).join('L')}Z`;
+    const path50 = r.path.map((p, i) => `${x(i)},${y(p[2])}`).join(' ');
+    $('cChart').hidden = false;
+    $('cChart').innerHTML = `<path d="${band(0, 4)}" fill="var(--blue)" opacity=".15"/><path d="${band(1, 3)}" fill="var(--blue)" opacity=".3"/><polyline points="${path50}" fill="none" stroke="var(--gold)" stroke-width="2" vector-effect="non-scaling-stroke"/><line x1="0" y1="${y(0)}" x2="${w}" y2="${y(0)}" stroke="#ffffff33" stroke-width="1"/>`;
+  }, 30);
 }
 
 function tips() {
@@ -523,13 +685,15 @@ function renderRooms() {
   document.querySelectorAll('#rows input').forEach(i => typed[i.dataset.room + i.dataset.f] = i.value);
   $('rows').innerHTML = form.map(room => {
     const field = (f, label, ph = '') => `<label>${label}<input type="number" inputmode="decimal" min="0" step="any" data-room="${esc(room)}" data-f="${f}" placeholder="${ph}" value="${esc(typed[room + f] ?? '')}"></label>`;
-    return `<fieldset data-name="${esc(room)}"><legend>${badge(room)} ${esc(room)}</legend><div class="g">${field('n', 'Турниров')}${field('itm', 'В призах')}${field('in', 'Бай-ины, $')}${field('was', 'Было на счёте, $', roomBal(room).toFixed(2))}${field('end', 'Остаток, $')}${field('bi', 'Бай-ин турнира, $')}<button class="quick">+1 турнир</button></div><p class="live"></p></fieldset>`;
+    return `<fieldset data-name="${esc(room)}"><legend>${badge(room)} ${esc(room)}</legend><div class="g">${field('n', 'Турниров')}${field('itm', 'В призах')}${field('in', 'Бай-ины, $')}${field('was', 'Было на счёте, $', roomBal(room).toFixed(2))}${field('end', 'Остаток, $')}${field('bi', 'Бай-ин турнира, $')}<button class="quick">+1 турнир</button></div><details><summary>Рейкбек и расходы</summary><div class="g">${field('rk', 'Рейкбек получено, $')}${field('fe', 'Расходы, $')}</div></details><p class="live"></p></fieldset>`;
   }).join('');
   document.querySelectorAll('#rows fieldset').forEach(live);
   $('byRoom').innerHTML = rooms.map(n => {
     const all = data.filter(r => roomOf(r) === n), games = all.filter(isGame);
     const p = sum(games, result), spent = sum(games, r => r.in);
-    return `<div class="row"><label title="Сменить значок">${badge(n)}<input type="file" accept="image/*" data-icon="${esc(n)}" hidden></label><div style="flex:1">${esc(n)}<small>Турниров: ${sum(games, count)}, ABI: ${abi(spent, sum(games, count))}, бай-ины: ${money(spent)}, ROI: ${spent ? signed((p / spent * 100).toFixed(1) + '%') : '—'}<br>Баланс: ${money(sum(all, result))}</small></div><div class="${p < 0 ? 'l' : 'w'}">${money(p)}</div></div>`;
+    const rk = sumType(all, 'rake'), fe = sumType(all, 'fee'), pct = rbPct[n];
+    const rakeLine = `<br>Рейкбек: получено ${money(rk)}${pct ? `, ожидаемо ~${money(spent * pct / 100)} при ${pct}%` : ''}${fe ? `, расходы ${money(fe)}` : ''} <a data-rbset="${esc(n)}">настроить %</a>`;
+    return `<div class="row"><label title="Сменить значок">${badge(n)}<input type="file" accept="image/*" data-icon="${esc(n)}" hidden></label><div style="flex:1">${esc(n)}<small>Турниров: ${sum(games, count)}, ABI: ${abi(spent, sum(games, count))}, бай-ины: ${money(spent)}, ROI: ${spent ? signed((p / spent * 100).toFixed(1) + '%') : '—'}<br>Баланс: ${money(sum(all, result))}${rakeLine}</small></div><div class="${p < 0 ? 'l' : 'w'}">${money(p)}</div></div>`;
   }).join('') || 'Сохраните первую сессию.';
 }
 
@@ -541,7 +705,8 @@ const sessions = () => {
 const lines = a => {
   const games = a.filter(isGame);
   if (!games.length) return a.map(r => `${names[r.type]} ${roomOf(r)}: ${money(r.in)}`);
-  return [...games.map(r => `${roomOf(r)}: турниров ${count(r)}, бай-ины ${money(r.in)}, ABI ${abi(r.in, count(r))}, ROI ${r.in ? (result(r) / r.in * 100).toFixed(1) + '%' : '—'}, результат ${money(result(r))}` + (r.end != null ? `, остаток ${money(r.end)}` : '')),
+  const extra = r => { const rk = sumType(a.filter(x => roomOf(x) === roomOf(r)), 'rake'), fe = sumType(a.filter(x => roomOf(x) === roomOf(r)), 'fee'); return (rk ? `, рейкбек +${money(rk)}` : '') + (fe ? `, расходы −${money(fe)}` : ''); };
+  return [...games.map(r => `${roomOf(r)}: турниров ${count(r)}, бай-ины ${money(r.in)}, ABI ${abi(r.in, count(r))}, ROI ${r.in ? (result(r) / r.in * 100).toFixed(1) + '%' : '—'}, результат ${money(result(r))}` + (r.end != null ? `, остаток ${money(r.end)}` : '') + extra(r)),
     `Итого: турниров ${sum(games, count)}, ABI ${abi(sum(games, r => r.in), sum(games, count))}, ROI ${sum(games, r => r.in) ? (sum(games, result) / sum(games, r => r.in) * 100).toFixed(1) + '%' : '—'}, бай-ины ${money(sum(games, r => r.in))}, результат ${money(sum(games, result))}`];
 };
 let report = '';
@@ -581,6 +746,7 @@ function render() {
   check();
   analyze();
   renderTips();
+  calcDefaults();
 }
 
 const save = () => localStorage.setItem('bankroll', JSON.stringify(data));
@@ -594,6 +760,7 @@ $('addRoom').onclick = () => {
 
 $('add').onclick = async () => {
   const date = $('date').value, sid = Date.now(), recs = [];
+  let nid = 0;
   const boxes = [...document.querySelectorAll('#rows fieldset')];
   for (const box of boxes) {
     const room = box.dataset.name;
@@ -605,9 +772,12 @@ $('add').onclick = async () => {
       $('msg').textContent = `${room}: заполните турниры, бай-ины и остаток. В первый раз укажите и «Было на счёте».`; return;
     }
     const diff = Math.round((was - old) * 100) / 100, group = [];
-    if (diff) group.push({id: sid + recs.length * 2, sid, date, room, type: diff > 0 ? 'dep' : 'wd', in: Math.abs(diff), out: 0});
-    const profit = Math.round((end - was) * 100) / 100;
-    group.push({id: sid + recs.length * 2 + 1, sid, date, room, type: 'mtt', tids: room === 'PokerOK' && pending.length ? [...pending] : undefined, itm: v('itm') === '' ? undefined : +v('itm'), n: +v('n'), in: +v('in'), out: +v('in') + profit, end});
+    if (diff) group.push({id: sid + nid++, sid, date, room, type: diff > 0 ? 'dep' : 'wd', in: Math.abs(diff), out: 0});
+    const rk = +v('rk') || 0, fe = +v('fe') || 0;
+    const profit = Math.round((end - was) * 100) / 100, gameProfit = Math.round((profit - rk + fe) * 100) / 100;
+    group.push({id: sid + nid++, sid, date, room, type: 'mtt', tids: room === 'PokerOK' && pending.length ? [...pending] : undefined, itm: v('itm') === '' ? undefined : +v('itm'), n: +v('n'), in: +v('in'), out: +v('in') + gameProfit, end});
+    if (rk) group.push({id: sid + nid++, sid, date, room, type: 'rake', in: rk});
+    if (fe) group.push({id: sid + nid++, sid, date, room, type: 'fee', in: fe});
     recs.push({box, group});
   }
   if (!recs.length) { $('msg').textContent = 'Заполните хотя бы один рум.'; return; }
@@ -656,6 +826,7 @@ $('need').oninput = () => { try { localStorage.setItem('need', $('need').value);
 $('prev').onclick = () => { shift--; analyze(); };
 $('next').onclick = () => { shift++; analyze(); };
 $('share').onclick = drawCard;
+$('cRun').onclick = renderCalc;
 $('date').value = new Date().toLocaleDateString('sv');
 const user = tg?.initDataUnsafe?.user?.first_name;
 if (user) $('who').textContent = user;
@@ -677,10 +848,10 @@ $('timerBtn').onclick = () => {
 tick(); setInterval(tick, 1000);
 const nav = document.createElement('nav');
 const svgIcon = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
-nav.innerHTML = [['home','M3 11l9-8 9 8M5 10v10h14V10','Главная'],['add','M12 5v14M5 12h14','Сессия'],['rooms','M4 5h16v14H4zM4 10h16','Румы'],['stat','M4 20V10M10 20V4M16 20v-7M22 20H2','Анализ'],['hist','M12 7v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18','История']].map(([k, d, t]) => [k, svgIcon(d), t]).map(([k, i, t]) => `<button data-tab="${k}"><span>${i}</span>${t}</button>`).join('');
+nav.innerHTML = [['home','M3 11l9-8 9 8M5 10v10h14V10','Главная'],['add','M12 5v14M5 12h14','Сессия'],['rooms','M4 5h16v14H4zM4 10h16','Румы'],['calc','M12 12m-9 0a9 9 0 1018 0a9 9 0 10-18 0 M12 12m-5 0a5 5 0 1010 0a5 5 0 10-10 0 M12 12m-1 0a1 1 0 102 0a1 1 0 10-2 0','Риск'],['stat','M4 20V10M10 20V4M16 20v-7M22 20H2','Анализ'],['hist','M12 7v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18','История']].map(([k, d, t]) => [k, svgIcon(d), t]).map(([k, i, t]) => `<button data-tab="${k}"><span>${i}</span>${t}</button>`).join('');
 document.body.append(nav);
 function show(tab) {
-  const groups = {home: ['.top', 'header', '#goal', '#period', '#stats', '#chart'], add: ['#timer', '#rows', '#rep'], rooms: ['#byRoom', '#need'], stat: ['#tips', '#cal', '#facts'], hist: ['#card', '#list']};
+  const groups = {home: ['.top', 'header', '#goal', '#period', '#stats', '#chart'], add: ['#timer', '#rows', '#rep'], rooms: ['#byRoom', '#need'], calc: ['#calcBox'], stat: ['#tips', '#segBox', '#cal', '#facts'], hist: ['#card', '#list']};
   for (const [k, list] of Object.entries(groups)) list.forEach(q => {
     const el = document.querySelector(q);
     (el.closest('section') || el).classList.toggle('off', k !== tab);
@@ -689,6 +860,24 @@ function show(tab) {
   scrollTo(0, 0);
   tg?.HapticFeedback?.selectionChanged();
 }
+$('byRoom').onclick = async e => {
+  const a = e.target.closest('[data-rbset]');
+  if (!a) return;
+  e.preventDefault();
+  const room = a.dataset.rbset;
+  const input = document.createElement('input');
+  input.type = 'number'; input.min = 0; input.max = 100; input.step = 1; input.placeholder = '%';
+  input.value = rbPct[room] ?? '';
+  input.style.cssText = 'width:70px;display:inline-block;padding:4px 6px;margin-left:6px';
+  input.onblur = async () => {
+    const val = input.value === '' ? undefined : Math.max(0, Math.min(100, +input.value));
+    if (val === undefined) delete rbPct[room]; else rbPct[room] = val;
+    try { if (val === undefined) { cloud ? await call('removeItem', 'rb_' + room) : localStorage.removeItem('rb_' + room); } else { cloud ? await call('setItem', 'rb_' + room, String(val)) : localStorage.setItem('rb_' + room, String(val)); } } catch (err) {}
+    renderRooms();
+  };
+  input.onkeydown = ev => { if (ev.key === 'Enter') input.blur(); };
+  a.replaceWith(input); input.focus();
+};
 $('byRoom').onchange = e => { const i = e.target; if (i.dataset.icon && i.files[0]) setIcon(i.dataset.icon, i.files[0]); };
 $('rows').oninput = e => { saveDraft(); live(e.target.closest('fieldset')); };
 $('rows').onclick = e => {
@@ -735,7 +924,7 @@ $('evReset').onclick = async () => {
 $('file').onchange = async e => { await importFiles([...e.target.files]); e.target.value = ''; };
 nav.onclick = e => { const b = e.target.closest('button'); if (b) show(b.dataset.tab); };
 show('home');
-load().then(loadIcons).then(loadGoal).then(loadHands);
+load().then(loadIcons).then(loadGoal).then(loadHands).then(loadRbPct).then(loadTourneys);
 </script>
 </body>
 </html>
