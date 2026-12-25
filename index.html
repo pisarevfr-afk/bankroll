@@ -57,7 +57,6 @@ em.w{color:var(--win)}em.l{color:var(--loss)}
 .seg button{flex:1;margin:0;background:none;box-shadow:none;color:var(--mut);font-weight:600;font-size:13px;padding:9px 6px}
 .seg button[aria-pressed=true]{background:var(--card);color:var(--ink);box-shadow:0 4px 12px -4px rgba(0,0,0,.5)}
 
-#timer{font-size:32px;font-weight:800;text-align:center;font-variant-numeric:tabular-nums;color:var(--win);letter-spacing:-.01em}
 
 fieldset{border:1px solid var(--line);background:var(--card-soft);border-radius:16px;margin:12px 0;padding:14px}
 legend{font-weight:700;padding:0 6px;display:flex;align-items:center;gap:8px}
@@ -120,8 +119,6 @@ nav svg{display:block;width:21px;height:21px;margin:0 auto 3px}
 <section class="g" id="stats"></section>
 <section><h2>График банкролла</h2><svg id="chart" viewBox="0 0 300 100" preserveAspectRatio="none"></svg></section>
 
-<section id="timerBox"><h2>Время в игре</h2><div id="timer">00:00:00</div><button id="timerBtn">Начать игру</button></section>
-
 <section>
 <h2>Новая сессия</h2>
 <label>Дата<input id="date" type="date"></label>
@@ -134,6 +131,23 @@ nav svg{display:block;width:21px;height:21px;margin:0 auto 3px}
 </section>
 
 <section id="repBox" hidden><h2>Отчёт за сессию</h2><div id="rep"></div><button id="copy">Скопировать отчёт</button></section>
+
+<section id="cashBox"><h2>Новая кэш-сессия</h2>
+<div class="g">
+<label>Дата<input id="cashDate" type="date"></label>
+<label>Рум<input id="cashRoom" list="rooms" placeholder="PokerOK"></label>
+<label>Стейки<input id="cashStakes" placeholder="NL50"></label>
+<label>Часы<input id="cashHours" type="number" step="any" min="0"></label>
+<label>Бай-ин, $<input id="cashIn" type="number" step="any" min="0"></label>
+<label>Кэш-аут, $<input id="cashOut" type="number" step="any" min="0"></label>
+</div>
+<button id="cashAdd">Сохранить кэш-сессию</button>
+<p id="cashMsg" role="status"></p>
+</section>
+
+<section id="cashStatsBox"><h2>Кэш — статистика</h2><div id="cashStats"></div></section>
+
+<section id="cashHistBox"><h2>Кэш — история</h2><div id="cashList"></div></section>
 
 <section id="calcBox"><h2>Дисперсия и риск банкролла</h2>
 <p class="note">Модель приближённая: результат каждого турнира считается случайным с заданным средним (ROI) и разбросом. На деле чаще бывают мелкие проигрыши и редкие крупные призы, а не ровное распределение, поэтому воспринимайте цифры как ориентир, а не прогноз.</p>
@@ -162,7 +176,7 @@ nav svg{display:block;width:21px;height:21px;margin:0 auto 3px}
 <section id="segBox"><h2>Сегменты (по загруженным турнирам PokerOK)</h2><div id="segOut"></div></section>
 <section id="calBox"><h2>Календарь</h2><div class="seg"><button id="prev">Назад</button><button id="next">Вперёд</button></div><p id="month"></p><div id="cal"></div></section>
 <section id="tipsBox"><h2>Подсказки</h2><div id="tips"></div><button id="aiCopy">Скопировать данные для AI-анализа</button><textarea id="aiText" readonly hidden rows="8"></textarea><p id="aiHint"></p></section>
-<section><h2>Показатели</h2><div id="facts"></div><button id="evReset" hidden>Сбросить число рук</button></section>
+<section><h2>Показатели</h2><div id="facts"></div></section>
 <section id="cardBox"><h2>Карточка для друзей</h2><button id="share">Сделать карточку последней сессии</button><img id="card" alt="Карточка сессии" hidden><p id="hint"></p></section>
 
 <section><h2>История сессий</h2><div id="list"></div></section>
@@ -230,11 +244,9 @@ function analyze() {
   const known = games.filter(r => r.itm != null), played = sum(known, count);
   const line = (k, v) => `<div class="row"><div>${k}</div><div>${/сессия/.test(k) ? signed(v) : k.startsWith('ABI') ? paint('результат ' + v).replace('результат ', '') : k.includes('просадка') && parseFloat(v.slice(1)) ? `<em class="l">${v}</em>` : v}</div></div>`;
   const ranges = [['ABI до $2', 0, 2], ['ABI $2–5', 2, 5], ['ABI $5–11', 5, 11], ['ABI $11–33', 11, 33], ['ABI от $33', 33, Infinity]];
-  const handsAll = handsIn('');
-  $('evReset').hidden = !handsAll;
   const rakeAll = sumType(data, 'rake'), feeAll = sumType(data, 'fee');
   const rakeBlock = (rakeAll || feeAll) ? line('Рейкбек получено', money(rakeAll)) + (feeAll ? line('Расходы', money(feeAll)) : '') + line('Чистыми с учётом рейкбека и расходов', signed(money(sum(games, result) + rakeAll - feeAll))) : '';
-  $('facts').innerHTML = (handsAll ? line('Рук сыграно', handsAll) : '') + rakeBlock + (results.length ? [
+  $('facts').innerHTML = rakeBlock + (results.length ? [
     line('Лучшая сессия', money(Math.max(...results))),
     line('Худшая сессия', money(Math.min(...results))),
     line('Плюсовых подряд, максимум', win),
@@ -242,10 +254,10 @@ function analyze() {
     line('Самая большая просадка', money(down)),
     line('ITM', played ? (sum(known, r => r.itm) / played * 100).toFixed(1) + '%' : 'впишите «В призах»'),
     ...ranges.map(([k, a, b]) => {
-      const g = games.filter(r => count(r) && r.in / count(r) >= a && r.in / count(r) < b), spent = sum(g, r => r.in);
+      const g = games.filter(r => r.type === 'mtt' && count(r) && r.in / count(r) >= a && r.in / count(r) < b), spent = sum(g, r => r.in);
       return spent ? line(k, `${money(sum(g, result))}, ROI ${(sum(g, result) / spent * 100).toFixed(1)}%`) : '';
     })
-  ].join('') : (handsAll ? '' : 'Сохраните первую сессию.'));
+  ].join('') : 'Сохраните первую сессию.');
 }
 
 function drawCard() {
@@ -390,22 +402,7 @@ async function readFile(file) {
   return texts;
 }
 
-const HANDS = {
-  count(texts) {
-    const seen = new Set(), res = new Map();
-    for (const t of texts) for (const h of t.split(/\n(?=Poker Hand #)/)) {
-      const m = h.match(/^Poker Hand #(\w+): Tournament #(\d+).*? - (\d{4})\/(\d\d)\/(\d\d) /);
-      if (!m || seen.has(m[1]) || !/^Dealt to Hero \[/m.test(h)) continue;
-      seen.add(m[1]);
-      const date = `${m[3]}-${m[4]}-${m[5]}`, r = res.get(m[2]) || {date, hands: 0};
-      r.hands++; if (date < r.date) r.date = date;
-      res.set(m[2], r);
-    }
-    return res;
-  }
-};
-
-const handBuckets = {};
+const store = (k, v) => cloud ? call('setItem', k, v) : Promise.resolve(localStorage.setItem(k, v));
 const tourneyLog = {};
 const tFormat = name => {
   const tags = [];
@@ -443,6 +440,21 @@ async function loadTourneys() {
   } catch (e) {}
   renderSegments();
 }
+async function removeTourneysByTids(tids) {
+  if (!tids || !tids.length) return;
+  const ids = new Set(tids.map(t => (+t).toString(36))), changed = new Set();
+  for (const [date, arr] of Object.entries(tourneyLog)) {
+    const kept = arr.filter(e => !ids.has(e[0]));
+    if (kept.length !== arr.length) { tourneyLog[date] = kept; changed.add(date); }
+  }
+  try {
+    for (const d of changed) {
+      if (tourneyLog[d].length) await store('tl_' + d, JSON.stringify(tourneyLog[d]));
+      else { if (cloud) await call('removeItem', 'tl_' + d); else localStorage.removeItem('tl_' + d); delete tourneyLog[d]; }
+    }
+  } catch (e) {}
+  renderSegments();
+}
 function renderSegments() {
   const box = $('segOut');
   if (!box) return;
@@ -470,43 +482,9 @@ function renderSegments() {
 }
 
 
-const store = (k, v) => cloud ? call('setItem', k, v) : Promise.resolve(localStorage.setItem(k, v));
-const handsIn = from => Object.entries(handBuckets).filter(([d]) => d >= from).reduce((t, [, a]) => t + sum(a, e => e[1]), 0);
-
-async function importHands(texts) {
-  const res = HANDS.count(texts);
-  if (!res.size) return '';
-  const changed = new Set(), fresh = [];
-  for (const [tid, r] of res) {
-    const id = (+tid).toString(36), old = Object.entries(handBuckets).find(([, a]) => a.some(e => e[0] === id));
-    const prev = old && old[1].find(e => e[0] === id);
-    if (prev && prev[1] >= r.hands) continue;
-    if (old) { handBuckets[old[0]] = old[1].filter(e => e[0] !== id); changed.add(old[0]); }
-    (handBuckets[r.date] = handBuckets[r.date] || []).push([id, r.hands]);
-    changed.add(r.date); fresh.push(r);
-  }
-  try { for (const d of changed) await store('hs_' + d, JSON.stringify(handBuckets[d])); }
-  catch (e) { return '<p>Не удалось сохранить число рук. Попробуйте ещё раз.</p>'; }
-  render();
-  if (!fresh.length) return '<p>Руки этих турниров уже учтены.</p>';
-  return `<p>Руки: учтено ${sum(fresh, r => r.hands)} из ${fresh.length} турниров.</p>`;
-}
-
-async function loadHands() {
-  try {
-    let pairs = [];
-    if (cloud) {
-      const keys = (await call('getKeys')).filter(k => k.startsWith('hs_'));
-      for (let i = 0; i < keys.length; i += 100) pairs.push(...Object.entries(await call('getItems', keys.slice(i, i + 100))));
-    } else pairs = Object.keys(localStorage).filter(k => k.startsWith('hs_')).map(k => [k, localStorage.getItem(k)]);
-    pairs.forEach(([k, v]) => { try { handBuckets[k.slice(3)] = JSON.parse(v); } catch (e) {} });
-  } catch (e) {}
-  render();
-}
-
 async function importFiles(files) {
   try {
-    const handTexts = [], found = new Map(), num = t => parseFloat(t.replace(/,/g, ''));
+    const found = new Map(), num = t => parseFloat(t.replace(/,/g, ''));
     for (const file of files) for (const text of await readFile(file)) {
       if (/Buy-in:/.test(text) && /You finished the tournament in/.test(text)) {
         const id = (text.match(/Tournament #(\d+), (.+?), (?:Hold'em|Omaha|PLO)/) || [])[1];
@@ -519,7 +497,6 @@ async function importFiles(files) {
         found.set(id, {id, name, when, buy, entries: 1 + re, prize, place: (text.match(/finished the tournament in (\d+)/) || [])[1], summary: true});
         continue;
       }
-      handTexts.push(text);
       for (const m of text.matchAll(/Tournament #(\d+), (.+?) (?:Hold'em|Omaha|PLO).*? - (\d{4}\/\d\d\/\d\d) (\d\d:\d\d)/g)) {
         const [, id, name, day, time] = m, when = day.replaceAll('/', '-') + ' ' + time;
         const buy = name.match(/\$(\d+(?:\.\d+)?)(?![\d.KM])/), old = found.get(id);
@@ -527,13 +504,12 @@ async function importFiles(files) {
         if (!old || when < old.when) found.set(id, {id, name, when, buy: buy ? +buy[1] : 0, entries: 1, prize: 0});
       }
     }
-    const handNote = handTexts.length ? await importHands(handTexts) : '';
     if (!found.size) { $('found').textContent = 'Турниров не найдено. Нужны файлы истории или итогов турниров из PokerOK.'; return; }
     const saved = new Set(data.flatMap(r => r.tids || [])), inForm = new Set(pending);
     const fresh = [...found.values()].filter(t => !saved.has(t.id) && !inForm.has(t.id)).sort((a, b) => a.when.localeCompare(b.when));
     if (!fresh.length) {
       const where = [...found.keys()].every(id => saved.has(id)) ? 'в сохранённых сессиях (вкладка «История»). Чтобы загрузить заново, удалите эту сессию.' : 'в форме на вкладке «Сессия». Впишите остаток и сохраните сессию.';
-      $('found').innerHTML = handNote + `<p>Эти турниры уже добавлены ${where}</p>`; return;
+      $('found').innerHTML = `<p>Эти турниры уже добавлены ${where}</p>`; return;
     }
     const cost = sum(fresh, t => t.buy * t.entries), prizes = sum(fresh, t => t.prize), entries = sum(fresh, t => t.entries);
     const full = fresh.every(t => t.summary);
@@ -549,7 +525,7 @@ async function importFiles(files) {
     saveDraft(); live(box);
     pending.push(...fresh.map(t => t.id)); keepPending();
     await importTourneys(fresh);
-    $('found').innerHTML = handNote + `<p>Добавлено входов: ${entries}, бай-ины ${money(cost)}` + (full ? `, призы ${money(prizes)}` : '') + `. ${note}` + (full ? '' : ' Призов в этих файлах нет: для них загрузите итоги турниров.') + '</p>' +
+    $('found').innerHTML = `<p>Добавлено входов: ${entries}, бай-ины ${money(cost)}` + (full ? `, призы ${money(prizes)}` : '') + `. ${note}` + (full ? '' : ' Призов в этих файлах нет: для них загрузите итоги турниров.') + '</p>' +
       fresh.map(t => `<div class="row"><div>${esc(t.name)}<small>${esc(t.when)}${t.summary ? `, место ${esc(t.place)}${t.entries > 1 ? ', входов ' + t.entries : ''}` : ''}</small></div><div>${t.summary ? paint('результат ' + money(t.prize - t.buy * t.entries)) .replace('результат ', '') : money(t.buy)}</div></div>`).join('');
   } catch (e) { $('found').textContent = 'Не получилось прочитать файл. Попробуйте распаковать архив и выбрать файлы .txt.'; }
 }
@@ -643,13 +619,15 @@ function renderTips() {
 }
 
 function aiText() {
-  const g = data.filter(isGame), spent = sum(g, r => r.in), n = sum(g, count), p = sum(g, result);
+  const g = data.filter(r => r.type === 'mtt'), spent = sum(g, r => r.in), n = sum(g, count), p = sum(g, result);
   const rooms = [...new Set(g.map(roomOf))].map(name => {
     const x = g.filter(r => roomOf(r) === name), sp = sum(x, r => r.in);
     return `${name}: турниров ${sum(x, count)}, бай-ины ${sp.toFixed(2)}, результат ${sum(x, result).toFixed(2)}, ROI ${sp ? (sum(x, result) / sp * 100).toFixed(1) : '—'}%`;
   });
   const last = sessions().filter(([, a]) => a.some(isGame)).slice(0, 15).reverse().map(([, a]) => `${a[0].date}: ` + a.filter(isGame).map(r => `${roomOf(r)} ${count(r)} турн., бай-ины ${r.in.toFixed(2)}, результат ${result(r).toFixed(2)}`).join('; '));
-  return `Я играю онлайн-турниры по покеру и веду банкролл. Проанализируй мои данные: найди ошибки в банкролл-менеджменте, признаки тильта, слабые места по румам и дай 3–5 конкретных советов. Учти, что выборка может быть небольшой, а результат зависит от дисперсии.\n\nБанкролл: ${bank().toFixed(2)} $. Моё правило: ${$('need').value} бай-инов на банкролл.\nВсего: турниров ${n}, бай-ины ${spent.toFixed(2)} $, результат ${p.toFixed(2)} $, ROI ${spent ? (p / spent * 100).toFixed(1) : '—'}%.\n\nПо румам:\n${rooms.join('\n')}\n\nПоследние сессии:\n${last.join('\n')}`;
+  const cg = data.filter(r => r.type === 'cash'), ch = sum(cg, r => +r.hours || 0);
+  const cashBlock = cg.length ? `\n\nКэш-игра: сессий ${cg.length}, часов ${ch.toFixed(1)}, результат ${sum(cg, result).toFixed(2)} $${ch ? `, в час ${(sum(cg, result) / ch).toFixed(2)} $` : ''}.` : '';
+  return `Я играю онлайн-турниры по покеру и веду банкролл. Проанализируй мои данные: найди ошибки в банкролл-менеджменте, признаки тильта, слабые места по румам и дай 3–5 конкретных советов. Учти, что выборка может быть небольшой, а результат зависит от дисперсии.\n\nБанкролл: ${bank().toFixed(2)} $. Моё правило: ${$('need').value} бай-инов на банкролл.\nВсего: турниров ${n}, бай-ины ${spent.toFixed(2)} $, результат ${p.toFixed(2)} $, ROI ${spent ? (p / spent * 100).toFixed(1) : '—'}%.\n\nПо румам:\n${rooms.join('\n')}${cashBlock}\n\nПоследние сессии:\n${last.join('\n')}`;
 }
 
 function renderGoal() {
@@ -664,6 +642,21 @@ async function loadGoal() {
   renderGoal();
 }
 
+function renderCash() {
+  if (!$('cashStats')) return;
+  const all = data.filter(r => r.type === 'cash'), hours = sum(all, r => +r.hours || 0), profit = sum(all, result);
+  const line = (k, v) => `<div class="row"><div>${k}</div><div>${v}</div></div>`;
+  const roomsC = [...new Set(all.map(roomOf))];
+  $('cashStats').innerHTML = all.length ? (
+    line('Прибыль', signed(money(profit))) + line('Сессий', all.length) + line('Часов', hours ? hours.toFixed(1) : '—') + line('В час', hours ? signed(money(profit / hours)) : '—') +
+    (roomsC.length > 1 ? '<h3>По румам</h3>' + roomsC.map(n => {
+      const x = all.filter(r => roomOf(r) === n), p = sum(x, result), h = sum(x, r => +r.hours || 0);
+      return line(n, `${signed(money(p))}${h ? ', ' + signed(money(p / h)) + '/ч' : ''}`);
+    }).join('') : '')
+  ) : 'Сохраните первую кэш-сессию.';
+  $('cashList').innerHTML = all.slice().reverse().map(r => `<div class="row"><div>${esc(roomOf(r))}${r.stakes ? ' ' + esc(r.stakes) : ''}<small>${esc(r.date)}${r.hours ? `, ${r.hours} ч` : ''}, бай-ин ${money(r.in)}, кэш-аут ${money(r.out)}</small></div><div class="${result(r) < 0 ? 'l' : 'w'}">${signed(money(result(r)))}</div><button data-cashid="${r.id}" aria-label="Удалить">✕</button></div>`).join('') || '';
+}
+
 function renderRooms() {
   const rooms = [...new Set(data.map(roomOf))];
   const form = [...new Set(['PokerOK', 'CoinPoker', 'AKs', 'RedStar', 'Pokerdom', 'PokerPlanets', ...rooms.filter(n => n !== 'Без рума'), ...extra])];
@@ -675,17 +668,19 @@ function renderRooms() {
   }).join('');
   document.querySelectorAll('#rows fieldset').forEach(live);
   $('byRoom').innerHTML = rooms.map(n => {
-    const all = data.filter(r => roomOf(r) === n), games = all.filter(isGame);
-    const p = sum(games, result), spent = sum(games, r => r.in);
+    const all = data.filter(r => roomOf(r) === n), mttG = all.filter(r => r.type === 'mtt'), cashG = all.filter(r => r.type === 'cash');
+    const pMtt = sum(mttG, result), spent = sum(mttG, r => r.in), pCash = sum(cashG, result), hCash = sum(cashG, r => +r.hours || 0);
+    const pAll = pMtt + pCash;
     const rk = sumType(all, 'rake'), fe = sumType(all, 'fee'), pct = rbPct[n];
     const rakeLine = `<br>Рейкбек: получено ${money(rk)}${pct ? `, ожидаемо ~${money(spent * pct / 100)} при ${pct}%` : ''}${fe ? `, расходы ${money(fe)}` : ''} <a data-rbset="${esc(n)}">настроить %</a>`;
-    return `<div class="row"><label title="Сменить значок">${badge(n)}<input type="file" accept="image/*" data-icon="${esc(n)}" hidden></label><div style="flex:1">${esc(n)}<small>Турниров: ${sum(games, count)}, ABI: ${abi(spent, sum(games, count))}, бай-ины: ${money(spent)}, ROI: ${spent ? signed((p / spent * 100).toFixed(1) + '%') : '—'}<br>Баланс: ${money(sum(all, result))}${rakeLine}</small></div><div class="${p < 0 ? 'l' : 'w'}">${money(p)}</div></div>`;
+    const cashLine = cashG.length ? `<br>Кэш: ${signed(money(pCash))}${hCash ? ', ' + signed(money(pCash / hCash)) + '/ч' : ''}` : '';
+    return `<div class="row"><label title="Сменить значок">${badge(n)}<input type="file" accept="image/*" data-icon="${esc(n)}" hidden></label><div style="flex:1">${esc(n)}<small>Турниров: ${sum(mttG, count)}, ABI: ${abi(spent, sum(mttG, count))}, бай-ины: ${money(spent)}, ROI: ${spent ? signed((pMtt / spent * 100).toFixed(1) + '%') : '—'}${cashLine}<br>Баланс: ${money(sum(all, result))}${rakeLine}</small></div><div class="${pAll < 0 ? 'l' : 'w'}">${money(pAll)}</div></div>`;
   }).join('') || 'Сохраните первую сессию.';
 }
 
 const sessions = () => {
   const m = new Map();
-  data.forEach(r => { const k = r.sid || r.id; m.set(k, [...(m.get(k) || []), r]); });
+  data.filter(r => r.type !== 'cash').forEach(r => { const k = r.sid || r.id; m.set(k, [...(m.get(k) || []), r]); });
   return [...m].reverse();
 };
 const lines = a => {
@@ -705,19 +700,18 @@ function showReport(a) {
 
 function render() {
   data.sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
-  const games = data.filter(isGame);
+  const games = data.filter(isGame), mtt = data.filter(r => r.type === 'mtt');
   const from = days ? new Date(Date.now() - (days - 1) * 864e5).toLocaleDateString('sv') : '';
-  const recent = games.filter(r => r.date >= from);
-  const profit = sum(recent, result), spent = sum(recent, r => r.in);
+  const recent = games.filter(r => r.date >= from), recentMtt = mtt.filter(r => r.date >= from);
+  const profit = sum(recent, result), mttProfit = sum(recentMtt, result), spent = sum(recentMtt, r => r.in);
   $('bank').textContent = money(bank());
-  $('bi').textContent = 'Турниров: ' + sum(games, count);
+  $('bi').textContent = 'Турниров: ' + sum(mtt, count);
   $('stats').innerHTML = [
     ['Прибыль', money(profit)],
-    ['ROI', spent ? (profit / spent * 100).toFixed(1) + '%' : '—'],
-    ['ABI', abi(spent, sum(recent, count))],
+    ['ROI', spent ? (mttProfit / spent * 100).toFixed(1) + '%' : '—'],
+    ['ABI', abi(spent, sum(recentMtt, count))],
     ['Бай-ины', money(spent)],
-    ['Турниров', sum(recent, count)],
-    ['Рук', handsIn(from) || '—']
+    ['Турниров', sum(recentMtt, count)],
   ].map(([k, v]) => `<div><label>${k}</label><b>${k === 'Прибыль' || k === 'ROI' ? signed(v) : v}</b></div>`).join('');
 
   let t = 0;
@@ -733,6 +727,7 @@ function render() {
   analyze();
   renderTips();
   calcDefaults();
+  renderCash();
 }
 
 const save = () => localStorage.setItem('bankroll', JSON.stringify(data));
@@ -795,11 +790,13 @@ $('list').onclick = e => {
   const del = async yes => {
     if (!yes) return;
     try {
-      for (const r of data.filter(r => (r.sid || r.id) === id)) {
+      const toRemove = data.filter(r => (r.sid || r.id) === id), tids = toRemove.flatMap(r => r.tids || []);
+      for (const r of toRemove) {
         if (cloud) await call('removeItem', 'r_' + r.id);
         data = data.filter(x => x !== r);
         if (!cloud) save();
       }
+      await removeTourneysByTids(tids);
       $('repBox').hidden = true;
       render();
     } catch (err) { $('msg').textContent = 'Не удалось удалить.'; }
@@ -813,31 +810,50 @@ $('prev').onclick = () => { shift--; analyze(); };
 $('next').onclick = () => { shift++; analyze(); };
 $('share').onclick = drawCard;
 $('cRun').onclick = renderCalc;
+$('cashAdd').onclick = async () => {
+  const date = $('cashDate').value, room = $('cashRoom').value.trim().slice(0, 30), inV = $('cashIn').value, outV = $('cashOut').value;
+  if (!date || !room || inV === '' || outV === '' || +inV < 0 || +outV < 0) { $('cashMsg').textContent = 'Заполните дату, рум, бай-ин и кэш-аут.'; return; }
+  const rec = {id: Date.now(), sid: Date.now(), date, room, type: 'cash', stakes: $('cashStakes').value.trim().slice(0, 20), hours: +$('cashHours').value || 0, in: +inV, out: +outV};
+  $('cashAdd').disabled = true;
+  try {
+    if (cloud) await call('setItem', 'r_' + rec.id, JSON.stringify(rec));
+    data.push(rec);
+    if (!cloud) save();
+    ['cashRoom', 'cashStakes', 'cashHours', 'cashIn', 'cashOut'].forEach(id => $(id).value = '');
+    $('cashMsg').textContent = 'Кэш-сессия сохранена';
+    render();
+  } catch (e) { $('cashMsg').textContent = 'Не сохранилось. Попробуйте ещё раз.'; }
+  $('cashAdd').disabled = false;
+};
+$('cashList').onclick = e => {
+  const id = +e.target.dataset.cashid;
+  if (!id) return;
+  const del = async yes => {
+    if (!yes) return;
+    try {
+      if (cloud) await call('removeItem', 'r_' + id);
+      data = data.filter(x => x.id !== id);
+      if (!cloud) save();
+      render();
+    } catch (err) { $('cashMsg').textContent = 'Не удалось удалить.'; }
+  };
+  cloud ? tg.showConfirm('Удалить кэш-сессию?', del) : del(confirm('Удалить кэш-сессию?'));
+};
 $('date').value = new Date().toLocaleDateString('sv');
+$('cashDate').value = new Date().toLocaleDateString('sv');
 const user = tg?.initDataUnsafe?.user?.first_name;
 if (user) $('who').textContent = user;
 
-let started = 0;
-try { started = +localStorage.getItem('timer') || 0; } catch (e) {}
 function tick() {
-  const now = new Date();
-  $('clock').textContent = now.toLocaleTimeString('ru', {hour: '2-digit', minute: '2-digit', second: '2-digit'});
-  const t = started ? Math.floor((Date.now() - started) / 1000) : 0;
-  $('timer').textContent = [t / 3600, t / 60 % 60, t % 60].map(n => String(Math.floor(n)).padStart(2, '0')).join(':');
-  $('timerBtn').textContent = started ? 'Остановить таймер' : 'Начать игру';
+  $('clock').textContent = new Date().toLocaleTimeString('ru', {hour: '2-digit', minute: '2-digit', second: '2-digit'});
 }
-$('timerBtn').onclick = () => {
-  started = started ? 0 : Date.now();
-  try { localStorage.setItem('timer', started); } catch (e) {}
-  tick();
-};
 tick(); setInterval(tick, 1000);
 const nav = document.createElement('nav');
 const svgIcon = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
-nav.innerHTML = [['home','M3 11l9-8 9 8M5 10v10h14V10','Главная'],['add','M12 5v14M5 12h14','Сессия'],['rooms','M4 5h16v14H4zM4 10h16','Румы'],['calc','M12 12m-9 0a9 9 0 1018 0a9 9 0 10-18 0 M12 12m-5 0a5 5 0 1010 0a5 5 0 10-10 0 M12 12m-1 0a1 1 0 102 0a1 1 0 10-2 0','Риск'],['stat','M4 20V10M10 20V4M16 20v-7M22 20H2','Анализ'],['hist','M12 7v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18','История']].map(([k, d, t]) => [k, svgIcon(d), t]).map(([k, i, t]) => `<button data-tab="${k}"><span>${i}</span>${t}</button>`).join('');
+nav.innerHTML = [['home','M3 11l9-8 9 8M5 10v10h14V10','Главная'],['add','M12 5v14M5 12h14','Сессия'],['cash','M2 7h20v10H2z M6 7v10 M18 7v10 M12 10a2 2 0 100 4 2 2 0 000-4z','Кэш'],['rooms','M4 5h16v14H4zM4 10h16','Румы'],['calc','M12 12m-9 0a9 9 0 1018 0a9 9 0 10-18 0 M12 12m-5 0a5 5 0 1010 0a5 5 0 10-10 0 M12 12m-1 0a1 1 0 102 0a1 1 0 10-2 0','Риск'],['stat','M4 20V10M10 20V4M16 20v-7M22 20H2','Анализ'],['hist','M12 7v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18','История']].map(([k, d, t]) => [k, svgIcon(d), t]).map(([k, i, t]) => `<button data-tab="${k}"><span>${i}</span>${t}</button>`).join('');
 document.body.append(nav);
 function show(tab) {
-  const groups = {home: ['.top', 'header', '#goal', '#period', '#stats', '#chart'], add: ['#timer', '#rows', '#rep'], rooms: ['#byRoom', '#need'], calc: ['#calcBox'], stat: ['#tips', '#segBox', '#cal', '#facts'], hist: ['#card', '#list']};
+  const groups = {home: ['.top', 'header', '#goal', '#period', '#stats', '#chart'], add: ['#rows', '#rep'], cash: ['#cashBox', '#cashStatsBox', '#cashHistBox'], rooms: ['#byRoom', '#need'], calc: ['#calcBox'], stat: ['#tips', '#segBox', '#cal', '#facts'], hist: ['#card', '#list']};
   for (const [k, list] of Object.entries(groups)) list.forEach(q => {
     const el = document.querySelector(q);
     (el.closest('section') || el).classList.toggle('off', k !== tab);
@@ -899,18 +915,10 @@ $('aiCopy').onclick = async () => {
   try { await navigator.clipboard.writeText(text); $('aiHint').textContent = 'Скопировано. Вставьте текст в любой чат с AI.'; }
   catch (e) { $('aiHint').textContent = 'Выделите текст выше, скопируйте и вставьте в чат с AI.'; }
 };
-$('evReset').onclick = async () => {
-  const go = async yes => {
-    if (!yes) return;
-    try { for (const d of Object.keys(handBuckets)) { if (cloud) await call('removeItem', 'hs_' + d); else localStorage.removeItem('hs_' + d); delete handBuckets[d]; } } catch (e) {}
-    render();
-  };
-  cloud ? tg.showConfirm('Сбросить число рук?', go) : go(confirm('Сбросить число рук?'));
-};
 $('file').onchange = async e => { await importFiles([...e.target.files]); e.target.value = ''; };
 nav.onclick = e => { const b = e.target.closest('button'); if (b) show(b.dataset.tab); };
 show('home');
-load().then(loadIcons).then(loadGoal).then(loadHands).then(loadRbPct).then(loadTourneys);
+load().then(loadIcons).then(loadGoal).then(loadRbPct).then(loadTourneys);
 </script>
 </body>
 </html>
