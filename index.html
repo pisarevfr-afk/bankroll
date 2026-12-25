@@ -133,14 +133,9 @@ nav svg{display:block;width:21px;height:21px;margin:0 auto 3px}
 <section id="repBox" hidden><h2>Отчёт за сессию</h2><div id="rep"></div><button id="copy">Скопировать отчёт</button></section>
 
 <section id="cashBox"><h2>Новая кэш-сессия</h2>
-<div class="g">
 <label>Дата<input id="cashDate" type="date"></label>
-<label>Рум<input id="cashRoom" list="rooms" placeholder="PokerOK"></label>
-<label>Стейки<input id="cashStakes" placeholder="NL50"></label>
-<label>Часы<input id="cashHours" type="number" step="any" min="0"></label>
-<label>Бай-ин, $<input id="cashIn" type="number" step="any" min="0"></label>
-<label>Кэш-аут, $<input id="cashOut" type="number" step="any" min="0"></label>
-</div>
+<div id="cashRows"></div>
+<div class="g"><input id="newCashRoom" placeholder="Другой рум" aria-label="Название рума"><button id="addCashRoom" style="margin:0">Добавить рум</button></div>
 <button id="cashAdd">Сохранить кэш-сессию</button>
 <p id="cashMsg" role="status"></p>
 </section>
@@ -642,6 +637,23 @@ async function loadGoal() {
   renderGoal();
 }
 
+let cashDraft = {};
+try { cashDraft = JSON.parse(localStorage.getItem('cashDraft') || '{}'); } catch (e) {}
+function saveCashDraft() {
+  cashDraft = {};
+  document.querySelectorAll('#cashRows input').forEach(i => { if (i.value !== '') cashDraft[i.dataset.room + i.dataset.f] = i.value; });
+  try { localStorage.setItem('cashDraft', JSON.stringify(cashDraft)); } catch (e) {}
+}
+function renderCashRows() {
+  if (!$('cashRows')) return;
+  const form = roomForm(), typed = {...cashDraft};
+  document.querySelectorAll('#cashRows input').forEach(i => { typed[i.dataset.room + i.dataset.f] = i.value; });
+  $('cashRows').innerHTML = form.map(room => {
+    const field = (f, label, ph = '') => `<label>${label}<input type="number" inputmode="decimal" min="0" step="any" data-room="${esc(room)}" data-f="${f}" placeholder="${ph}" value="${esc(typed[room + f] ?? '')}"></label>`;
+    return `<fieldset data-name="${esc(room)}"><legend>${badge(room)} ${esc(room)}</legend><div class="g"><label>Стейки<input type="text" data-room="${esc(room)}" data-f="stakes" placeholder="NL50" value="${esc(typed[room + 'stakes'] ?? '')}"></label>${field('hours', 'Часы')}${field('in', 'Бай-ин, $')}${field('out', 'Кэш-аут, $')}</div></fieldset>`;
+  }).join('');
+}
+
 function renderCash() {
   if (!$('cashStats')) return;
   const all = data.filter(r => r.type === 'cash'), hours = sum(all, r => +r.hours || 0), profit = sum(all, result);
@@ -657,9 +669,14 @@ function renderCash() {
   $('cashList').innerHTML = all.slice().reverse().map(r => `<div class="row"><div>${esc(roomOf(r))}${r.stakes ? ' ' + esc(r.stakes) : ''}<small>${esc(r.date)}${r.hours ? `, ${r.hours} ч` : ''}, бай-ин ${money(r.in)}, кэш-аут ${money(r.out)}</small></div><div class="${result(r) < 0 ? 'l' : 'w'}">${signed(money(result(r)))}</div><button data-cashid="${r.id}" aria-label="Удалить">✕</button></div>`).join('') || '';
 }
 
+function roomForm() {
+  const rooms = [...new Set(data.map(roomOf))];
+  return [...new Set(['PokerOK', 'CoinPoker', 'AKs', 'RedStar', 'Pokerdom', 'PokerPlanets', ...rooms.filter(n => n !== 'Без рума'), ...extra])];
+}
+
 function renderRooms() {
   const rooms = [...new Set(data.map(roomOf))];
-  const form = [...new Set(['PokerOK', 'CoinPoker', 'AKs', 'RedStar', 'Pokerdom', 'PokerPlanets', ...rooms.filter(n => n !== 'Без рума'), ...extra])];
+  const form = roomForm();
   const typed = {...draft};
   document.querySelectorAll('#rows input').forEach(i => typed[i.dataset.room + i.dataset.f] = i.value);
   $('rows').innerHTML = form.map(room => {
@@ -728,6 +745,7 @@ function render() {
   renderTips();
   calcDefaults();
   renderCash();
+  renderCashRows();
 }
 
 const save = () => localStorage.setItem('bankroll', JSON.stringify(data));
@@ -737,6 +755,15 @@ $('addRoom').onclick = () => {
   if (n) extra.push(n);
   $('newRoom').value = '';
   renderRooms();
+  renderCashRows();
+};
+
+$('addCashRoom').onclick = () => {
+  const n = $('newCashRoom').value.trim().slice(0, 30);
+  if (n) extra.push(n);
+  $('newCashRoom').value = '';
+  renderRooms();
+  renderCashRows();
 };
 
 $('add').onclick = async () => {
@@ -811,18 +838,29 @@ $('next').onclick = () => { shift++; analyze(); };
 $('share').onclick = drawCard;
 $('cRun').onclick = renderCalc;
 $('cashAdd').onclick = async () => {
-  const date = $('cashDate').value, room = $('cashRoom').value.trim().slice(0, 30), inV = $('cashIn').value, outV = $('cashOut').value;
-  if (!date || !room || inV === '' || outV === '' || +inV < 0 || +outV < 0) { $('cashMsg').textContent = 'Заполните дату, рум, бай-ин и кэш-аут.'; return; }
-  const rec = {id: Date.now(), sid: Date.now(), date, room, type: 'cash', stakes: $('cashStakes').value.trim().slice(0, 20), hours: +$('cashHours').value || 0, in: +inV, out: +outV};
+  const date = $('cashDate').value;
+  if (!date) { $('cashMsg').textContent = 'Укажите дату.'; return; }
+  const boxes = [...document.querySelectorAll('#cashRows fieldset')], sid = Date.now(), recs = [];
+  let nid = 0;
+  for (const box of boxes) {
+    const room = box.dataset.name, v = f => box.querySelector(`[data-f="${f}"]`).value;
+    if (!['stakes', 'hours', 'in', 'out'].some(f => v(f) !== '')) continue;
+    if (v('in') === '' || v('out') === '' || +v('in') < 0 || +v('out') < 0) { $('cashMsg').textContent = `${room}: укажите бай-ин и кэш-аут.`; return; }
+    recs.push({box, rec: {id: sid + nid++, sid, date, room, type: 'cash', stakes: v('stakes').trim().slice(0, 20), hours: +v('hours') || 0, in: +v('in'), out: +v('out')}});
+  }
+  if (!recs.length) { $('cashMsg').textContent = 'Заполните хотя бы один рум.'; return; }
   $('cashAdd').disabled = true;
   try {
-    if (cloud) await call('setItem', 'r_' + rec.id, JSON.stringify(rec));
-    data.push(rec);
-    if (!cloud) save();
-    ['cashRoom', 'cashStakes', 'cashHours', 'cashIn', 'cashOut'].forEach(id => $(id).value = '');
+    for (const {box, rec} of recs) {
+      if (cloud) await call('setItem', 'r_' + rec.id, JSON.stringify(rec));
+      data.push(rec);
+      if (!cloud) save();
+      box.querySelectorAll('input').forEach(i => i.value = '');
+    }
+    cashDraft = {}; try { localStorage.setItem('cashDraft', '{}'); } catch (e) {}
     $('cashMsg').textContent = 'Кэш-сессия сохранена';
     render();
-  } catch (e) { $('cashMsg').textContent = 'Не сохранилось. Попробуйте ещё раз.'; }
+  } catch (e) { $('cashMsg').textContent = 'Сохранилось не всё. Нажмите «Сохранить» ещё раз.'; }
   $('cashAdd').disabled = false;
 };
 $('cashList').onclick = e => {
@@ -882,6 +920,7 @@ $('byRoom').onclick = async e => {
 };
 $('byRoom').onchange = e => { const i = e.target; if (i.dataset.icon && i.files[0]) setIcon(i.dataset.icon, i.files[0]); };
 $('rows').oninput = e => { saveDraft(); live(e.target.closest('fieldset')); };
+$('cashRows').oninput = saveCashDraft;
 $('rows').onclick = e => {
   if (!e.target.classList.contains('quick')) return;
   const box = e.target.closest('fieldset'), f = n => box.querySelector(`[data-f="${n}"]`);
