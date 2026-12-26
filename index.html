@@ -96,8 +96,9 @@ textarea{font:12.5px/1.5 ui-monospace,monospace}
 
 [data-rbset]{color:var(--gold);text-decoration:none;font-weight:700;font-size:12.5px;border-bottom:1px dashed var(--gold);cursor:pointer}
 
-nav{position:fixed;left:14px;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;gap:4px;padding:8px;background:rgba(19,24,38,.92);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid var(--line);border-radius:22px;box-shadow:0 18px 40px -16px rgba(0,0,0,.7)}
-nav button{flex:1;margin:0;padding:8px 2px;background:none;box-shadow:none;border:0;color:var(--mut);font-size:10.5px;font-weight:600}
+nav{position:fixed;left:14px;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;gap:4px;padding:8px;background:rgba(19,24,38,.92);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid var(--line);border-radius:22px;box-shadow:0 18px 40px -16px rgba(0,0,0,.7);overflow-x:auto;scrollbar-width:none}
+nav::-webkit-scrollbar{display:none}
+nav button{flex:0 0 auto;width:auto;min-width:60px;margin:0;padding:8px 7px;background:none;box-shadow:none;border:0;color:var(--mut);font-size:10px;font-weight:600;white-space:nowrap}
 nav button[aria-current=true]{background:linear-gradient(135deg,var(--accent1),var(--accent2));color:#fff}
 nav svg{display:block;width:21px;height:21px;margin:0 auto 3px}
 </style>
@@ -143,6 +144,22 @@ nav svg{display:block;width:21px;height:21px;margin:0 auto 3px}
 <section id="cashStatsBox"><h2>Кэш — статистика</h2><div id="cashStats"></div></section>
 
 <section id="cashHistBox"><h2>Кэш — история</h2><div id="cashList"></div></section>
+
+<section id="potBox"><h2>Калькулятор</h2>
+<p class="note">Шансы банка (пот-оддсы): сколько эквити нужно, чтобы колл окупался.</p>
+<div class="g">
+<label>Банк сейчас, $<input id="potPot" type="number" step="any" min="0"></label>
+<label>Нужно доставить, $<input id="potCall" type="number" step="any" min="0"></label>
+<label>Ауты (опционально)<input id="potOuts" type="number" step="1" min="0" max="47"></label>
+<label>Карт до вскрытия<select id="potCards">
+<option value="2">2 (после флопа)</option>
+<option value="1">1 (после тёрна)</option>
+</select></label>
+</div>
+<button id="potCalc">Посчитать</button>
+<div id="potOut"></div>
+<p class="note">Шанс по аутам — точный расчёт по оставшимся картам в колоде. Быстрая прикидка в уме: ауты × 4 при двух картах впереди или × 2 при одной.</p>
+</section>
 
 <section id="calcBox"><h2>Дисперсия и риск банкролла</h2>
 <p class="note">Модель приближённая: результат каждого турнира считается случайным с заданным средним (ROI) и разбросом. На деле чаще бывают мелкие проигрыши и редкие крупные призы, а не ровное распределение, поэтому воспринимайте цифры как ориентир, а не прогноз.</p>
@@ -617,6 +634,27 @@ function renderCalc() {
   }, 30);
 }
 
+function gcdCalc(a, b) { return b ? gcdCalc(b, a % b) : (a || 1); }
+function potEquity(outs, cards) {
+  outs = Math.max(0, Math.min(outs, cards === 2 ? 47 : 46));
+  return cards === 2 ? 1 - (47 - outs) * (46 - outs) / (47 * 46) : outs / 46;
+}
+function renderPotOdds() {
+  const pot = +$('potPot').value, call = +$('potCall').value;
+  if (!(pot >= 0) || !(call > 0)) { $('potOut').textContent = 'Укажите банк (0 или больше) и сумму для колла (больше 0).'; return; }
+  const need = call / (pot + call) * 100;
+  const cPot = Math.round(pot * 100), cCall = Math.round(call * 100), g = gcdCalc(cPot, cCall);
+  const line = (k, v) => `<div class="row"><div>${k}</div><div>${v}</div></div>`;
+  let extra = '';
+  const outs = +$('potOuts').value, cards = +$('potCards').value;
+  if (outs > 0) {
+    const eq = potEquity(outs, cards) * 100, ok = eq >= need;
+    extra = line(`Ваш шанс дойти (${cards === 2 ? '2 карты' : '1 карта'})`, eq.toFixed(1) + '%') +
+      `<p class="note">${ok ? '<em class="w">Колл окупается по эквити</em>' : '<em class="l">Эквити ниже нужного уровня</em>'}: ваш шанс ${eq.toFixed(1)}% против требуемых ${need.toFixed(1)}%. Это не учитывает имплайд-одды, диапазон соперника и дальнейшую игру.</p>`;
+  }
+  $('potOut').innerHTML = line('Нужная эквити для колла', need.toFixed(1) + '%') + line('Пот-оддсы', `${cPot / g}:${cCall / g}`) + extra;
+}
+
 function tips() {
   const ss = sessions().reverse().map(([, a]) => a.filter(isGame)).filter(a => a.length);
   if (ss.length < 5) return [{k: 'info', t: `Мало данных: сохраните ещё ${5 - ss.length} сессий (нужно минимум 5), и появятся подсказки.`}];
@@ -870,6 +908,7 @@ $('prev').onclick = () => { shift--; analyze(); };
 $('next').onclick = () => { shift++; analyze(); };
 $('share').onclick = drawCard;
 $('cRun').onclick = renderCalc;
+$('potCalc').onclick = renderPotOdds;
 $('cashAdd').onclick = async () => {
   const date = $('cashDate').value;
   if (!date) { $('cashMsg').textContent = 'Укажите дату.'; return; }
@@ -921,10 +960,10 @@ function tick() {
 tick(); setInterval(tick, 1000);
 const nav = document.createElement('nav');
 const svgIcon = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
-nav.innerHTML = [['home','M3 11l9-8 9 8M5 10v10h14V10','Главная'],['add','M12 5v14M5 12h14','Сессия'],['cash','M2 7h20v10H2z M6 7v10 M18 7v10 M12 10a2 2 0 100 4 2 2 0 000-4z','Кэш'],['rooms','M4 5h16v14H4zM4 10h16','Румы'],['calc','M12 12m-9 0a9 9 0 1018 0a9 9 0 10-18 0 M12 12m-5 0a5 5 0 1010 0a5 5 0 10-10 0 M12 12m-1 0a1 1 0 102 0a1 1 0 10-2 0','Риск'],['stat','M4 20V10M10 20V4M16 20v-7M22 20H2','Анализ'],['hist','M12 7v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18','История']].map(([k, d, t]) => [k, svgIcon(d), t]).map(([k, i, t]) => `<button data-tab="${k}"><span>${i}</span>${t}</button>`).join('');
+nav.innerHTML = [['home','M3 11l9-8 9 8M5 10v10h14V10','Главная'],['add','M12 5v14M5 12h14','Сессия'],['cash','M2 7h20v10H2z M6 7v10 M18 7v10 M12 10a2 2 0 100 4 2 2 0 000-4z','Кэш'],['rooms','M4 5h16v14H4zM4 10h16','Румы'],['pot','M5 3h14v18H5z M8 7h8 M8 11h2 M12 11h2 M16 11h2 M8 15h2 M12 15h2 M16 15h2 M8 19h2','Калькулятор'],['calc','M12 12m-9 0a9 9 0 1018 0a9 9 0 10-18 0 M12 12m-5 0a5 5 0 1010 0a5 5 0 10-10 0 M12 12m-1 0a1 1 0 102 0a1 1 0 10-2 0','Риск'],['stat','M4 20V10M10 20V4M16 20v-7M22 20H2','Анализ'],['hist','M12 7v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18','История']].map(([k, d, t]) => [k, svgIcon(d), t]).map(([k, i, t]) => `<button data-tab="${k}"><span>${i}</span>${t}</button>`).join('');
 document.body.append(nav);
 function show(tab) {
-  const groups = {home: ['.top', 'header', '#goal', '#period', '#stats', '#chart'], add: ['#rows', '#rep'], cash: ['#cashBox', '#cashStatsBox', '#cashHistBox'], rooms: ['#byRoom', '#need'], calc: ['#calcBox'], stat: ['#tips', '#segBox', '#cal', '#facts'], hist: ['#card', '#list']};
+  const groups = {home: ['.top', 'header', '#goal', '#period', '#stats', '#chart'], add: ['#rows', '#rep'], cash: ['#cashBox', '#cashStatsBox', '#cashHistBox'], rooms: ['#byRoom', '#need'], pot: ['#potBox'], calc: ['#calcBox'], stat: ['#tips', '#segBox', '#cal', '#facts'], hist: ['#card', '#list']};
   for (const [k, list] of Object.entries(groups)) list.forEach(q => {
     const el = document.querySelector(q);
     (el.closest('section') || el).classList.toggle('off', k !== tab);
@@ -998,7 +1037,7 @@ $('aiCopy').onclick = async () => {
   catch (e) { $('aiHint').textContent = 'Выделите текст выше, скопируйте и вставьте в чат с AI.'; }
 };
 $('file').onchange = async e => { await importFiles([...e.target.files]); e.target.value = ''; };
-nav.onclick = e => { const b = e.target.closest('button'); if (b) show(b.dataset.tab); };
+nav.onclick = e => { const b = e.target.closest('button'); if (b) { show(b.dataset.tab); b.scrollIntoView({inline: 'center', block: 'nearest', behavior: 'smooth'}); } };
 show('home');
 load().then(loadIcons).then(loadGoal).then(loadRbPct).then(loadTourneys);
 </script>
