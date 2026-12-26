@@ -168,7 +168,11 @@ nav svg{display:block;width:21px;height:21px;margin:0 auto 3px}
 
 <section><h2>По румам</h2><div id="byRoom"></div></section>
 
-<section id="segBox"><h2>Сегменты (по загруженным турнирам PokerOK)</h2><div id="segOut"></div></section>
+<section id="segBox"><h2>Сегменты (по загруженным турнирам PokerOK)</h2><div id="segOut"></div>
+<button id="segClear" hidden>Очистить все загруженные турниры</button>
+<h3 id="segListTitle" hidden>Загруженные турниры</h3>
+<div id="segList"></div>
+</section>
 <section id="calBox"><h2>Календарь</h2><div class="seg"><button id="prev">Назад</button><button id="next">Вперёд</button></div><p id="month"></p><div id="cal"></div></section>
 <section id="tipsBox"><h2>Подсказки</h2><div id="tips"></div><button id="aiCopy">Скопировать данные для AI-анализа</button><textarea id="aiText" readonly hidden rows="8"></textarea><p id="aiHint"></p></section>
 <section><h2>Показатели</h2><div id="facts"></div></section>
@@ -407,8 +411,28 @@ const tFormat = name => {
   return tags.length ? tags.join('+') : 'Обычный';
 };
 function allTourneys() {
-  return Object.values(tourneyLog).flat().map(([id, room, hour, buyc, entries, prizec, fmt]) =>
-    ({id, room, hour, buy: buyc / 100, entries, prize: prizec / 100, fmt, result: prizec / 100 - buyc / 100 * entries}));
+  const out = [];
+  for (const [date, arr] of Object.entries(tourneyLog)) for (const [id, room, hour, buyc, entries, prizec, fmt] of arr)
+    out.push({id, date, room, hour, buy: buyc / 100, entries, prize: prizec / 100, fmt, result: prizec / 100 - buyc / 100 * entries});
+  return out;
+}
+async function removeTourneyEntry(date, id) {
+  const arr = tourneyLog[date];
+  if (!arr) return;
+  const kept = arr.filter(e => e[0] !== id);
+  if (kept.length === arr.length) return;
+  tourneyLog[date] = kept;
+  try {
+    if (kept.length) await store('tl_' + date, JSON.stringify(kept));
+    else { if (cloud) await call('removeItem', 'tl_' + date); else localStorage.removeItem('tl_' + date); delete tourneyLog[date]; }
+  } catch (e) {}
+  renderSegments();
+}
+async function clearAllTourneys() {
+  const dates = Object.keys(tourneyLog);
+  try { for (const d of dates) { if (cloud) await call('removeItem', 'tl_' + d); else localStorage.removeItem('tl_' + d); } } catch (e) {}
+  dates.forEach(d => delete tourneyLog[d]);
+  renderSegments();
 }
 async function importTourneys(fresh) {
   const withData = fresh.filter(t => t.summary && t.buy > 0);
@@ -450,10 +474,19 @@ async function removeTourneysByTids(tids) {
   } catch (e) {}
   renderSegments();
 }
+function renderSegList(all) {
+  if (!$('segList')) return;
+  $('segClear').hidden = !all.length;
+  $('segListTitle').hidden = !all.length;
+  $('segList').innerHTML = all.slice().sort((a, b) => b.date.localeCompare(a.date)).map(t =>
+    `<div class="row"><div>${esc(t.room)}, ${esc(t.fmt)}<small>${esc(t.date)}, бай-ин ${money(t.buy)}${t.entries > 1 ? ' × ' + t.entries : ''}</small></div><div class="${t.result < 0 ? 'l' : 'w'}">${money(t.result)}</div><button data-segdate="${esc(t.date)}" data-segid="${esc(t.id)}" aria-label="Удалить">✕</button></div>`
+  ).join('');
+}
 function renderSegments() {
   const box = $('segOut');
   if (!box) return;
   const all = allTourneys();
+  renderSegList(all);
   if (all.length < 5) { box.textContent = `Мало данных для сегментов (сейчас ${all.length} турниров). Загрузите итоги турниров PokerOK на вкладке «Сессия».`; return; }
   const spentAll = sum(all, t => t.buy * t.entries), overallRoi = spentAll ? sum(all, t => t.result) / spentAll * 100 : 0;
   const buyBucket = t => t.buy < 2 ? 0 : t.buy < 5 ? 1 : t.buy < 11 ? 2 : t.buy < 33 ? 3 : 4;
@@ -921,6 +954,16 @@ $('byRoom').onclick = async e => {
 $('byRoom').onchange = e => { const i = e.target; if (i.dataset.icon && i.files[0]) setIcon(i.dataset.icon, i.files[0]); };
 $('rows').oninput = e => { saveDraft(); live(e.target.closest('fieldset')); };
 $('cashRows').oninput = saveCashDraft;
+$('segList').onclick = e => {
+  const b = e.target.closest('[data-segid]');
+  if (!b) return;
+  const del = yes => { if (yes) removeTourneyEntry(b.dataset.segdate, b.dataset.segid); };
+  cloud ? tg.showConfirm('Удалить этот турнир из сегментов?', del) : del(confirm('Удалить этот турнир из сегментов?'));
+};
+$('segClear').onclick = () => {
+  const go = yes => { if (yes) clearAllTourneys(); };
+  cloud ? tg.showConfirm('Очистить все загруженные турниры из сегментов?', go) : go(confirm('Очистить все загруженные турниры из сегментов?'));
+};
 $('rows').onclick = e => {
   if (!e.target.classList.contains('quick')) return;
   const box = e.target.closest('fieldset'), f = n => box.querySelector(`[data-f="${n}"]`);
