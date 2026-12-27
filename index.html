@@ -180,7 +180,11 @@ nav svg{display:block;width:21px;height:21px;margin:0 auto 3px}
 </section>
 
 <section><h2>Правило банкролла</h2>
-<label>Держать бай-инов на банкролл<input id="need" type="number" inputmode="numeric" min="1" value="100"></label>
+<label>Сейчас играю лимит (бай-ин), $<select id="curLevel"></select></label>
+<div class="g">
+<label>Бай-инов для повышения<input id="need" type="number" inputmode="numeric" min="1" value="100"></label>
+<label>Бай-инов для понижения<input id="needDown" type="number" inputmode="numeric" min="1" value="50"></label>
+</div>
 <p id="verdict"></p></section>
 
 <section><h2>По румам</h2><div id="byRoom"></div></section>
@@ -227,15 +231,43 @@ const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 const names = {cash:'Кэш', mtt:'Турнир', dep:'Депозит', wd:'Вывод', rake:'Рейкбек', fee:'Расходы'};
 const bank = () => sum(data, result);
 
-function check() {
-  const need = +$('need').value || 100, max = bank() / need;
-  const ok = [0.5, 1, 2, 3, 5, 11, 22, 33, 55, 109].filter(b => b <= max);
-  $('verdict').textContent = ok.length ? `Ваш ABI: до ${money(max)}. Доступные бай-ины: ${ok.map(b => '$' + b).join(', ')}.` : `Банкролла пока мало для бай-ина $0.50 при запасе ${need}.`;
-  const last = sessions().find(([, a]) => a.some(isGame));
-  if (last) {
-    const g = last[1].filter(isGame), a = sum(g, r => r.in) / (sum(g, count) || 1);
-    if (a > max) $('verdict').textContent += ` В последней сессии ABI ${money(a)}: это выше вашего правила.`;
+const LADDER = [0.5, 1, 2, 3, 5, 11, 22, 33, 55, 109, 215, 530];
+function nearestLevel(x) {
+  let best = LADDER[0];
+  for (const l of LADDER) { if (l <= x) best = l; else break; }
+  return best;
+}
+function autoLevel() {
+  const last = sessions().find(([, a]) => a.some(r => r.type === 'mtt'));
+  if (!last) return LADDER[0];
+  const g = last[1].filter(r => r.type === 'mtt'), a = sum(g, r => r.in) / (sum(g, count) || 1);
+  return a > 0 ? nearestLevel(a) : LADDER[0];
+}
+function populateLevels() {
+  if (!$('curLevel').dataset.filled) {
+    $('curLevel').innerHTML = LADDER.map(l => `<option value="${l}">$${l}</option>`).join('');
+    $('curLevel').dataset.filled = '1';
+    let saved = null;
+    try { saved = localStorage.getItem('curLevel'); } catch (e) {}
+    $('curLevel').value = saved !== null && LADDER.includes(+saved) ? saved : autoLevel();
   }
+}
+function check() {
+  populateLevels();
+  const need = +$('need').value || 100, needDown = +$('needDown').value || 50;
+  const cur = +$('curLevel').value, idx = LADDER.indexOf(cur), b = bank();
+  const next = idx >= 0 && idx < LADDER.length - 1 ? LADDER[idx + 1] : null;
+  const haveBI = cur ? b / cur : 0;
+  let msg = `При лимите $${cur} у вас ${haveBI.toFixed(1)} бай-ина из ${need} по правилу повышения и ${needDown} по правилу понижения.`;
+  if (next && b >= next * need) {
+    msg += ` <em class="w">Можно повышать лимит до $${next}</em>: банкролла хватает на ${(b / next).toFixed(1)} бай-ина по правилу ${need}.`;
+  } else if (cur > LADDER[0] && b < cur * needDown) {
+    const lower = [...LADDER].reverse().find(l => l < cur && b >= l * needDown) || LADDER[0];
+    msg += ` <em class="l">Банкролл ниже ${needDown} бай-инов для $${cur} — пора снизиться до $${lower}</em>.`;
+  } else {
+    msg += ` Можно продолжать играть этот лимит.`;
+  }
+  $('verdict').innerHTML = msg;
 }
 
 let shift = 0;
@@ -904,6 +936,9 @@ $('list').onclick = e => {
 
 try { $('need').value = localStorage.getItem('need') || 100; } catch (e) {}
 $('need').oninput = () => { try { localStorage.setItem('need', $('need').value); } catch (e) {} check(); };
+try { $('needDown').value = localStorage.getItem('needDown') || 50; } catch (e) {}
+$('needDown').oninput = () => { try { localStorage.setItem('needDown', $('needDown').value); } catch (e) {} check(); };
+$('curLevel').onchange = () => { try { localStorage.setItem('curLevel', $('curLevel').value); } catch (e) {} check(); };
 $('prev').onclick = () => { shift--; analyze(); };
 $('next').onclick = () => { shift++; analyze(); };
 $('share').onclick = drawCard;
